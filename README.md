@@ -1,27 +1,28 @@
 # Don't let go
 
-A live multiplayer browser game you play with one finger. Hold the circle, follow it, and outlast everyone else who is playing.
+A one-finger arcade game with live rivals. Hold, dodge, collect and blast. Lift your finger and you are out.
 
 **Play:** https://dont-let-go-orcin.vercel.app
 
-![Don't let go](og-arena.png)
+![Don't let go](og-v2.png)
 
 ## How to play
 
 1. Open the link. You get a random name, such as *Silver Lantern*. No account needed.
-2. Press the circle and keep holding. It moves, and it gets faster.
-3. Two attacks appear beside you from time to time. Slide to one without lifting your finger, then get back to your circle.
-4. Lift your finger, or stay off the circle for more than about a second, and you are out.
+2. Press anywhere and keep holding. Drag to move.
+3. Dodge everything white. Collect the dots in your colour.
+4. Eight dots set off a blast. It clears the screen, restores your shield, and attacks the rival with the highest score.
+5. The shield takes one hit. The next hit, or lifting your finger, ends the round.
 
-| Attack | Effect on your rival, for 3 seconds |
+A new danger arrives with each of the first waves: hunters, walls, then bombs. Every level also sets a goal, so there is something to chase when nobody else is online.
+
+| Attack | Effect on your rival |
 | --- | --- |
-| Dark | The screen goes black and their circle fades in and out |
-| Shrink | Their circle gets smaller |
-| Rush | Their circle moves faster |
+| Dark | Only the area around them stays visible, for 5 seconds |
+| Swarm | Four hunters chase them |
+| Rush | Everything moves faster, for 5 seconds |
 
-An attack goes to the rival with the highest score.
-
-**Score:** 1 point per second, 5 per attack caught, 10 per knockout. A knockout is a rival who drops out within 5 seconds of your hit.
+**Score:** 1 point per second, 1 per dot (2 in a combo), 1 per close call, 3 per blast, 10 per knockout. A knockout is a rival who drops out within 5 seconds of your attack.
 
 **On a keyboard:** hold Space and steer with the arrow keys.
 
@@ -34,7 +35,7 @@ An attack goes to the rival with the highest score.
 ```
 index.html       the game
 api/hold.js      players, attacks, scores
-og-arena.png     link preview image
+og-v2.png     link preview image
 favicon.svg
 package.json     marks the project as ES modules
 ```
@@ -79,7 +80,7 @@ Never commit `.env.local`. It is already in `.gitignore`.
 ## Privacy
 
 - No accounts, no chat and no typed text. Names are picked from a fixed word list.
-- A random ID and your name are kept in your browser, so you stay the same player when you come back.
+- A random ID, your name, your level and your best score are kept in your browser, so you stay the same player when you come back.
 - IP addresses are not stored. A hash of the address is kept for one minute, to limit how many rounds one network can start.
 
 ## Known limits
