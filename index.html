@@ -325,7 +325,13 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)finish('let
 addEventListener('resize',size);
 $('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
 size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);
-{let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}if(ref!==location.hostname)api({act:'visit',pid,ref})}
+{let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}
+// Bots load pages but do not touch them, so a visit counts at the first real touch, mouse move or key.
+let from=null;const kinds=['pointerdown','pointermove','keydown'],seen=e=>{if(!e.isTrusted||navigator.webdriver)return;
+  // Browsers can fire a move by themselves on load, so the pointer has to really travel.
+  if(e.type==='pointermove'){from??=[e.clientX,e.clientY];if(Math.hypot(e.clientX-from[0],e.clientY-from[1])<15)return}
+  for(const k of kinds)removeEventListener(k,seen,true);if(ref!==location.hostname)api({act:'visit',pid,ref})};
+for(const k of kinds)addEventListener(k,seen,true)}
 requestAnimationFrame(loop);
 /*test*/
 }
