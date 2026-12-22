@@ -37,7 +37,7 @@ li.me{font-weight:600;color:#ffd35c}
 li.out{opacity:.5;text-decoration:line-through}
 #score{font-size:52px;text-align:right;font-variant-numeric:tabular-nums}
 #place{text-align:right;font-weight:600}
-#who{position:fixed;inset:36% 0 auto;text-align:center;padding:0 16px;pointer-events:none}
+#who{position:fixed;inset:auto 0 calc(44% + 60px);text-align:center;padding:0 16px;pointer-events:none}
 #who p{margin:0;color:var(--soft)}
 #name{font-size:38px;margin:4px 0 0}
 #msg{position:fixed;inset:auto 0 52px;margin:auto;padding:0 20px;max-width:520px;text-align:center;font-size:19px;font-weight:600;pointer-events:none;text-wrap:balance}
@@ -72,8 +72,8 @@ button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
 {
 const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
 // 40 x 40 words. The server only ever sees the number.
-const ADJ='Sneaky,Sleepy,Brave,Grumpy,Lucky,Tiny,Wild,Silent,Dizzy,Royal,Spicy,Frozen,Golden,Rusty,Hungry,Clumsy,Swift,Cosmic,Salty,Shy,Mighty,Fuzzy,Rapid,Lazy,Clever,Stormy,Jolly,Velvet,Bold,Misty,Crispy,Noisy,Gentle,Electric,Wobbly,Secret,Sunny,Fearless,Midnight,Stubborn'.split(',');
-const NOUN='Falcon,Mango,Panda,Cactus,Tiger,Pickle,Comet,Otter,Wizard,Turtle,Pirate,Muffin,Fox,Rocket,Koala,Dragon,Biscuit,Camel,Ninja,Penguin,Lemon,Shark,Potato,Owl,Robot,Gecko,Noodle,Lynx,Donut,Raven,Llama,Pepper,Beetle,Yeti,Squid,Waffle,Hawk,Sultan,Moose,Olive'.split(',');
+const ADJ='Silver,Golden,Velvet,Crystal,Midnight,Silent,Frozen,Glowing,Hidden,Lunar,Misty,Amber,Marble,Paper,Electric,Floating,Ancient,Secret,Shining,Painted,Crimson,Copper,Quiet,Distant,Endless,Wooden,Dancing,Burning,Sapphire,Pearl,Tiny,Royal,Dreamy,Stormy,Ivory,Magnetic,Starry,Polished,Wandering,Neon'.split(',');
+const NOUN='Lantern,Compass,Mirror,Anchor,Clock,Bell,Key,Candle,Kite,Umbrella,Violin,Teacup,Feather,Crown,Bridge,Piano,Balloon,Lamp,Hourglass,Arrow,Shield,Ribbon,Pebble,Telescope,Sail,Notebook,Drum,Ladder,Locket,Envelope,Lighthouse,Domino,Button,Puzzle,Typewriter,Window,Spoon,Guitar,Coin,Train'.split(',');
 const COL=['#ff8a5c','#7fe0c3','#8cc8ff','#ffd35c','#ff9ecb','#c9a6ff','#c3e86b','#ffb8a0'];
 const nameOf=n=>ADJ[Math.floor(n/40)]+' '+NOUN[n%40],colOf=n=>COL[(n*7+Math.floor(n/40))%8];
 const FX=['Lights out','Shrink','Rush'],TAG=['Dark','Shrink','Rush','+5'],TINT=['#c9a6ff','#7fe0c3','#ff8a5c','#ffd35c'],STAGE={small:'It shrinks!',dark:'Lights out!',fake:'Two circles. Yours has the ring.',zig:'Sharp turns!',calm:'Breathe.'};
