@@ -37,9 +37,9 @@ li.me{font-weight:600;color:#ffd35c}
 li.out{opacity:.5;text-decoration:line-through}
 #score{font-size:52px;text-align:right;font-variant-numeric:tabular-nums}
 #place{text-align:right;font-weight:600}
-#who{position:fixed;inset:30% 0 auto;text-align:center;padding:0 16px;pointer-events:none}
+#who{position:fixed;inset:36% 0 auto;text-align:center;padding:0 16px;pointer-events:none}
 #who p{margin:0;color:var(--soft)}
-#name{font-size:34px;margin:2px 0 8px}
+#name{font-size:38px;margin:4px 0 0}
 #msg{position:fixed;inset:auto 0 52px;margin:auto;padding:0 20px;max-width:520px;text-align:center;font-size:19px;font-weight:600;pointer-events:none;text-wrap:balance}
 #foot{position:fixed;inset:auto 0 14px;margin:0;padding:0 16px;text-align:center;font-size:13px;color:var(--soft);pointer-events:none}
 #end{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:#1a0c1bb8;overflow:auto}
@@ -53,7 +53,6 @@ h2{font-size:42px}
 nav{display:flex;gap:10px;margin-top:18px}
 nav button{flex:1}
 button{min-height:46px;padding:8px 14px;border:2px solid currentColor;border-radius:12px;background:none;color:inherit;font:600 16px Figtree,system-ui,sans-serif;cursor:pointer;pointer-events:auto}
-#new{min-height:44px;font-size:14px;border-width:1px}
 #again{background:#2b1329;color:#fff1e2;border-color:#2b1329}
 button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
 </style>
@@ -61,7 +60,7 @@ button:focus-visible{outline:3px solid var(--hot);outline-offset:3px}
 <body>
 <canvas id="c" tabindex="0" role="application" aria-label="Hold the circle and follow it. On a keyboard, hold Space and steer with the arrow keys."></canvas>
 <header><div><h1>Don't let go</h1><p id="boardhead"></p><ol id="board"></ol></div><div><div id="score"></div><div id="place"></div></div></header>
-<div id="who"><p>You are</p><div id="name"></div><button id="new">New name</button></div>
+<div id="who"><p>You are</p><div id="name"></div></div>
 <div id="msg" aria-live="polite"></div>
 <p id="foot"></p>
 <div id="end" hidden role="dialog" aria-labelledby="res"><section id="card" tabindex="-1">
@@ -130,6 +129,7 @@ async function api(body){
 const packet=act=>({act,id:round,pid,c:code,x:+U(me.x).toFixed(3),y:+V(me.y).toFixed(3),s:score()});
 function sync(live){
   const seen=new Set();
+  for(const r of[...rivals.values()])if(r.ghost&&live.some(p=>p.c===r.c))rivals.delete(r.k);
   for(const p of live){
     seen.add(p.k);const r=rivals.get(p.k);
     if(r){r.tx=p.x;r.ty=p.y;r.s=p.s;r.at=clock}
@@ -172,7 +172,7 @@ function start(k){
   mode='play';t=bonus=kos=0;grace=GRACE;R=36;fx=light=fake=lastHit=shot=null;stage='calm';order=[];nextStage=6;nextLight=3;keys=k;goal=spot();passed=new Set();pops=[];busy=false;
   round=uuid();beatAt=1.2;$('who').hidden=true;$('foot').textContent='';$('msg').textContent='';
   for(const r of[...rivals.values()])if(!r.alive)rivals.delete(r.k);
-  const pool=(world?.recent||[]).filter((r,i,a)=>r.k!==mine&&a.findIndex(q=>q.k===r.k)===i).slice(0,Math.max(0,4-rivals.size));
+  const pool=(world?.recent||[]).filter((r,i,a)=>r.k!==mine&&a.findIndex(q=>q.k===r.k)===i&&![...rivals.values()].some(q=>q.c===r.c)).slice(0,Math.max(0,4-rivals.size));
   pool.forEach((r,i)=>{const p={x:Math.random(),y:Math.random()};rivals.set('g'+i,{k:'g'+i,ghost:true,c:r.c,...p,tx:Math.random(),ty:Math.random(),s:0,full:r.s,d:Math.max(1,r.d),alive:true})});
   say('Follow it. Outlast everyone.');tone(440,.12,660);
   joined=api(packet('start')).then(r=>{if(r){mine=r.who;store.set('dlg-who',mine);if(mode==='play')sync(r.live)}return r});
@@ -261,7 +261,6 @@ function draw(){
 function loop(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;step(dt);draw();requestAnimationFrame(loop)}
 
 function setName(){$('name').textContent=nameOf(code);$('name').style.color=colOf(code)}
-$('new').onclick=()=>{code=Math.floor(Math.random()*1600);store.set('dlg-name',code);setName();idleText();$('new').blur()};
 c.addEventListener('pointerdown',e=>{
   if(mode!=='idle'||e.button||Math.hypot(e.clientX-me.x,e.clientY-me.y)>R+16)return;
   ptr={x:e.clientX,y:e.clientY};finger=e.pointerId;try{c.setPointerCapture(finger)}catch{}start(false)});
