@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>أرقام Don't let go</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:dark;--ink:#e8e6e1;--soft:#a3a29e;--line:#ffffff1f;--hot:#ff5c39}
+*{box-sizing:border-box;min-width:0}
+body{margin:0 auto;max-width:860px;padding:24px 20px 56px;background:#26282c;color:var(--ink);font:400 16px/1.5 Rubik,system-ui,sans-serif}
+h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:18px;margin:44px 0 12px}
+.soft{color:var(--soft);font-size:14px}
+#big{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 16px;margin-top:28px}
+#big b{display:block;font-size:52px;line-height:1;font-weight:700}
+#big div:first-child b{color:var(--hot)}
+#big span{color:var(--soft)}
+#say{margin-top:28px;font-size:18px;font-weight:500}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--soft);font-size:14px;text-align:start;padding:6px 0}
+td{padding:9px 0;border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 40px}
+.row{display:grid;grid-template-columns:7em 1fr 3em;gap:12px;align-items:center;padding:6px 0}
+.row i{height:10px;border-radius:5px;background:var(--hot)}
+.row b{text-align:end;font-weight:500}
+@media(max-width:600px){#big{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}table{font-size:15px}}
+</style>
+</head>
+<body>
+<h1>أرقام Don't let go</h1>
+<p class="soft" id="when">بيحمّل…</p>
+<div id="big"></div>
+<p id="say"></p>
+<h2>آخر 7 أيام</h2>
+<table><thead><tr><th>اليوم</th><th>دخلوا</th><th>لعبوا</th><th>جولات</th><th>متوسط الجولة</th></tr></thead><tbody id="days"></tbody></table>
+<div class="two"><section><h2>جايين منين</h2><div id="sources"></div></section><section><h2>البلاد</h2><div id="countries"></div></section></div>
+<script>
+{
+const $=i=>document.getElementById(i),num=n=>Number(n).toLocaleString('en');
+const NAME={direct:'لينك مباشر',reddit:'Reddit',x:'X',hackernews:'Hacker News',facebook:'Facebook',instagram:'Instagram',whatsapp:'WhatsApp',linkedin:'LinkedIn',github:'GitHub',google:'Google',itch:'itch.io',other:'مواقع تانية'};
+const land=new Intl.DisplayNames('ar',{type:'region'}),el=(t,x)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;return e};
+const place=c=>{if(c==='??')return'غير معروف';try{return land.of(c)}catch{return c}};
+function bars(box,data,name){
+  const list=Object.entries(data).sort((a,b)=>b[1]-a[1]).slice(0,10),top=list[0]?.[1]||1;
+  box.replaceChildren(...list.map(([k,v])=>{const r=el('div'),w=el('span'),i=el('i');r.className='row';i.style.width=Math.max(3,v/top*100)+'%';w.append(i);i.style.display='block';r.append(el('span',name(k)),w,el('b',num(v)));return r}));
+  if(!list.length)box.replaceChildren(el('p','لسه مفيش'));
+}
+async function load(){
+  try{
+    const res=await fetch('/api/hold?stats');if(!res.ok)throw 0;const d=await res.json(),t=d.days[0];
+    $('when').textContent='بتوقيت القاهرة. آخر تحديث '+new Date().toLocaleTimeString('ar-EG-u-nu-latn',{hour:'numeric',minute:'2-digit'});
+    $('big').replaceChildren(...[[t.visitors,'دخلوا النهارده'],[t.players,'لعبوا النهارده'],[t.rounds,'جولات النهارده'],[d.now,'بيلعبوا دلوقتي']].map(([n,l])=>{const x=el('div');x.append(el('b',num(n)),el('span',l));return x}));
+    const each=t.players?t.rounds/t.players:0;
+    $('say').textContent=(t.players?`كل لاعب لعب ${each.toFixed(1)} جولة في المتوسط النهارده. ${each>=3?'الناس بترجع تلعب تاني.':each>=1.8?'فيه ناس بتعيد، بس لسه ممكن أحسن.':'أغلبهم بيلعب مرة ويمشي.'} `:'')+`من البداية: ${num(d.visitors)} دخلوا، ${num(d.players)} لعبوا، ${num(d.rounds)} جولة.`;
+    $('days').replaceChildren(...d.days.map((q,i)=>{const r=el('tr');for(const v of[i===0?'النهارده':i===1?'امبارح':new Date(q.day+'T12:00').toLocaleDateString('ar-EG-u-nu-latn',{day:'numeric',month:'long'}),num(q.visitors),num(q.players),num(q.rounds),q.rounds?Math.round(q.secs/q.rounds)+' ثانية':'0'])r.append(el('td',v));return r}));
+    bars($('sources'),d.sources,k=>NAME[k]||k);bars($('countries'),d.countries,place);
+  }catch{$('when').textContent='مش قادر أجيب الأرقام دلوقتي. جربي تاني بعد شوية.'}
+}
+load();setInterval(()=>{if(!document.hidden)load()},30000);
+}
+</script>
+</body>
+</html>
