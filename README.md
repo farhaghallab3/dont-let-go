@@ -24,6 +24,27 @@ A new danger arrives with each of the first waves: hunters, walls, then bombs. E
 
 **Score:** 1 point per second, 1 per dot (2 in a combo), 1 per close call, 3 per blast, 10 per knockout. A knockout is a rival who drops out within 5 seconds of your attack.
 
+### Power-ups
+
+Coloured squares appear about every 11 to 16 seconds. Only one is on screen at a time.
+
+| Power-up | Effect |
+| --- | --- |
+| Slow Motion | Hazards move at less than half speed for 5 seconds. Cancels Rush, and Rush cancels it |
+| Magnet | Dots fly to you from much further away for 7 seconds |
+| Double Score | Every point you earn counts twice for 7 seconds |
+| Extra Life | Takes one hit after your shield is gone. You can hold one |
+
+Taking the same one again restarts its time. It does not add up.
+
+### Ghosts
+
+When nobody is live, you race up to two ghosts: recordings of real past rounds, drawn as dashed rings with the word "ghost". They cannot be attacked and cannot attack you. They leave as soon as a live player joins.
+
+### Daily challenges
+
+Three challenges a day, the same for everyone, from easy to hard. Each one gives a star, once. Stars are never spent: they open skins for your ball. New challenges and a new daily board start at midnight UTC.
+
 **On a keyboard:** hold Space and steer with the arrow keys.
 
 ## Tech
@@ -35,6 +56,8 @@ A new danger arrives with each of the first waves: hunters, walls, then bombs. E
 ```
 index.html       the game
 stats.html       visitor and player numbers
+rules.js         rules shared by the page and the server
+test/            tests, run with npm test
 api/hold.js      players, attacks, scores, stats
 og-v2.png     link preview image
 favicon.svg
@@ -49,12 +72,43 @@ There are no WebSockets. While you play, the page sends your position and score 
 | --- | --- |
 | `GET /api/hold` | Who is playing, recent rounds, today's top 5, total rounds |
 | `GET /api/hold?stats` | Totals for `stats.html` |
+| `GET /api/hold?ghosts` | Up to 16 recorded rounds, one per player |
+| `POST /api/hold` with `act: "me"` | Your challenge progress and stars |
 | `POST /api/hold` with `act: "visit"` | Counts a visit |
 | `POST /api/hold` with `act: "start"` | Joins the arena |
 | `POST /api/hold` with `act: "beat"` | Sends your state, and an attack if you caught one |
-| `POST /api/hold` with `act: "stop"` | Leaves and saves the score |
+| `POST /api/hold` with `act: "stop"` | Leaves, saves the score and the recording, and settles challenges |
 
 A player who stops sending updates disappears after 5 seconds. The daily board resets at midnight UTC.
+
+### Redis keys
+
+| Key | Holds |
+| --- | --- |
+| `arena` | Live players only |
+| `round:<id>` | Start time and accepted power-ups of a running round, 30 minutes |
+| `hits:<id>` | Attacks waiting for a player, 6 seconds |
+| `day:<date>`, `recent`, `total` | Daily board, last rounds, round count |
+| `ghosts`, `ghosts:at` | Recordings and their dates, 60 days |
+| `daily:<date>:<player>` | Challenge progress, 3 days |
+| `stars` | Stars per player |
+| `v2:*`, `p2:*`, `s2:*`, `countries2`, `sources2` | Visitor numbers |
+
+### What the server checks
+
+- A player appears in the arena only after starting a round.
+- A score is capped by the time really played. Only a Double Score the server accepted raises the cap.
+- Power-ups that come too early or too close together are refused.
+- The server works out challenge results and gives the stars itself. The page never asks for a reward.
+- A recording must fit the length and score of its round, or it is dropped.
+
+## Tests
+
+```bash
+npm test
+```
+
+The tests use Node's own test runner and an in-memory stand-in for Redis. Nothing to install.
 
 ## Deploy your own
 
@@ -83,11 +137,16 @@ Never commit `.env.local`. It is already in `.gitignore`.
 ## Privacy
 
 - No accounts, no chat and no typed text. Names are picked from a fixed word list.
-- A random ID, your name, your level and your best score are kept in your browser, so you stay the same player when you come back.
+- A random ID, your name, your level, your best score and your chosen skin are kept in your browser, so you stay the same player when you come back.
+- Finished rounds keep a recording of how the ball moved, shown to others as a ghost under your random name.
 - Visits are counted by day, country and type of referring site. Only totals are kept. A visit counts after the first touch, mouse move or key press, which leaves out most bots.
 - IP addresses are not stored. A hash of the address is kept for one minute, to limit how many rounds one network can start.
 
 ## Known limits
 
-- The browser reports its own score. The server caps it by the time really played, which blocks impossible scores but not every form of cheating.
+- The browser reports its own score. The server caps it by the time really played, which blocks impossible scores but not every form of cheating. The same goes for dots, close calls and hits in the daily challenges.
+- Ghosts replay movement only. The hazards they met are not shown.
+- Recordings stop after two minutes. A longer round keeps its real final score.
+- Skins are visible only to you.
+- Stars belong to one browser. Clearing its data starts a new player.
 - Each player makes several database calls per update, so a large crowd will use up a free database plan quickly.
