@@ -34,7 +34,8 @@ A new danger arrives with each of the first waves: hunters, walls, then bombs. E
 
 ```
 index.html       the game
-api/hold.js      players, attacks, scores
+stats.html       visitor and player numbers (in Arabic)
+api/hold.js      players, attacks, scores, stats
 og-v2.png     link preview image
 favicon.svg
 package.json     marks the project as ES modules
@@ -47,6 +48,8 @@ There are no WebSockets. While you play, the page sends your position and score 
 | Request | What it does |
 | --- | --- |
 | `GET /api/hold` | Who is playing, recent rounds, today's top 5, total rounds |
+| `GET /api/hold?stats` | Totals for `stats.html` |
+| `POST /api/hold` with `act: "visit"` | Counts a visit |
 | `POST /api/hold` with `act: "start"` | Joins the arena |
 | `POST /api/hold` with `act: "beat"` | Sends your state, and an attack if you caught one |
 | `POST /api/hold` with `act: "stop"` | Leaves and saves the score |
@@ -81,6 +84,7 @@ Never commit `.env.local`. It is already in `.gitignore`.
 
 - No accounts, no chat and no typed text. Names are picked from a fixed word list.
 - A random ID, your name, your level and your best score are kept in your browser, so you stay the same player when you come back.
+- Visits are counted by day, country and type of referring site. Only totals are kept.
 - IP addresses are not stored. A hash of the address is kept for one minute, to limit how many rounds one network can start.
 
 ## Known limits
