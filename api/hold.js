@@ -1,6 +1,8 @@
 // Live arena for Don't let go. Uses the Upstash Redis REST API, no packages needed.
 // GET  /api/hold                                  -> who is playing, last runs, today's top, total
 // POST /api/hold { act, id, pid, c, x, y, s, ... } -> act: "start" | "beat" | "stop"
+// POST /api/hold { act: "visit", pid, ref }       -> counts a visit
+// GET  /api/hold?stats                            -> totals for stats.html
 // Names travel as a number (c) that the page turns into words, so nobody can send their own text.
 import { createHash } from 'node:crypto';
 
@@ -49,12 +51,42 @@ function board([recent, top, total]) {
   return { recent: recent.map(r => JSON.parse(r)), top: list, total: +total || 0 };
 }
 
+// Visitor numbers. People are counted with HyperLogLog, so only an estimate of the count is kept, not a list of IDs.
+const cairo = ago => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(Date.now() - ago * 864e5);
+const KEEP = 60 * 86400;
+const SOURCES = [['reddit', /reddit|redd\.it/], ['x', /(^|\.)(x|twitter)\.com$|^t\.co$/], ['hackernews', /ycombinator/], ['facebook', /facebook|fb\./],
+  ['instagram', /instagram/], ['whatsapp', /whatsapp/], ['linkedin', /linkedin|lnkd/], ['github', /github/], ['google', /google\./], ['itch', /itch\.io/]];
+async function visit(request, b) {
+  const who = hash(b.pid), day = cairo(0), rate = 'vrate:' + hash((request.headers.get('x-forwarded-for') || '').split(',')[0].trim());
+  const [, hits] = await redis([['SET', rate, 0, 'EX', 60, 'NX'], ['INCR', rate]]);
+  if (hits > LIMIT) return json({ error: 'too many' }, 429);
+  const [, , fresh] = await redis([['PFADD', 'v:' + day, who], ['EXPIRE', 'v:' + day, KEEP], ['PFADD', 'v:all', who]]);
+  if (fresh) {
+    const land = request.headers.get('x-vercel-ip-country') || '', ref = typeof b.ref === 'string' ? b.ref.slice(0, 100).toLowerCase() : '';
+    const from = !ref ? 'direct' : (SOURCES.find(([, re]) => re.test(ref)) || ['other'])[0];
+    await redis([['HINCRBY', 'countries', /^[A-Z]{2}$/.test(land) ? land : '??', 1], ['HINCRBY', 'sources', from, 1]]);
+  }
+  return json({ ok: true });
+}
+const pairs = flat => { const o = {}; for (let i = 0; i < (flat || []).length; i += 2) o[flat[i]] = +flat[i + 1]; return o; };
+async function stats() {
+  const days = Array.from({ length: 7 }, (_, i) => cairo(i));
+  const got = await redis([['PFCOUNT', 'v:all'], ['PFCOUNT', 'p:all'], ['GET', 'total'], ['HGETALL', 'countries'], ['HGETALL', 'sources'], ['HGETALL', 'arena'],
+    ...days.flatMap(d => [['PFCOUNT', 'v:' + d], ['PFCOUNT', 'p:' + d], ['HGETALL', 's:' + d]])]);
+  const [visitors, players, rounds, countries, sources, flat, ...rest] = got;
+  return json({
+    visitors, players, rounds: +rounds || 0, now: arena(flat).live.length, countries: pairs(countries), sources: pairs(sources),
+    days: days.map((day, i) => { const p = pairs(rest[i * 3 + 2]); return { day, visitors: rest[i * 3], players: rest[i * 3 + 1], rounds: p.rounds || 0, secs: p.secs || 0 }; }),
+  }, 200, 'public, max-age=0, s-maxage=20');
+}
+
 async function guard(run) {
   if (!env().url || !env().token) return json({ error: 'database not connected' }, 503);
   try { return await run(); } catch (e) { console.error(e); return json({ error: 'unavailable' }, 502); }
 }
 
-export const GET = () => guard(async () => {
+export const GET = request => guard(async () => {
+  if (new URL(request.url, 'http://x').searchParams.has('stats')) return stats();
   const [flat, ...rest] = await redis([['HGETALL', 'arena'], ...BOARD()]);
   return json({ live: arena(flat).live, ...board(rest) }, 200, 'public, max-age=0, s-maxage=2');
 });
@@ -63,6 +95,7 @@ export const POST = request => guard(async () => {
   let b;
   try { b = await request.json(); } catch { return json({ error: 'bad request' }, 400); }
   const uuid = /^[0-9a-f-]{36}$/, unit = v => Number.isFinite(v) && v >= 0 && v <= 1;
+  if (b && b.act === 'visit' && uuid.test(b.pid)) return visit(request, b);
   if (!b || !uuid.test(b.id) || !uuid.test(b.pid) || !Number.isInteger(b.c) || b.c < 0 || b.c >= NAMES
     || !unit(b.x) || !unit(b.y) || !Number.isInteger(b.s) || b.s < 0) return json({ error: 'bad request' }, 400);
   const now = Date.now(), key = hash(b.id), who = hash(b.pid), round = 'round:' + key;
@@ -98,6 +131,9 @@ export const POST = request => guard(async () => {
     if (typeof b.by === 'string' && /^[0-9a-f]{12}$/.test(b.by) && b.by !== key)
       out.push(['RPUSH', 'hits:' + b.by, JSON.stringify({ ko: 1, c: b.c })], ['EXPIRE', 'hits:' + b.by, 6]);
     if (secs < 3) out.splice(2, 2);
+    const log = cairo(0);
+    out.push(['PFADD', 'p:' + log, who], ['EXPIRE', 'p:' + log, KEEP], ['PFADD', 'p:all', who],
+      ['HINCRBY', 's:' + log, 'rounds', 1], ['HINCRBY', 's:' + log, 'secs', Math.round(secs)], ['EXPIRE', 's:' + log, KEEP]);
     await redis(out);
     const [rank, ...rest] = await redis([['ZREVRANK', day, member], ...BOARD()]);
     return json({ rank: rank + 1, ...board(rest) });
