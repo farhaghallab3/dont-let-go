@@ -56,23 +56,25 @@ const cairo = ago => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo'
 const KEEP = 60 * 86400;
 const SOURCES = [['reddit', /reddit|redd\.it/], ['x', /(^|\.)(x|twitter)\.com$|^t\.co$/], ['hackernews', /ycombinator/], ['facebook', /facebook|fb\./],
   ['instagram', /instagram/], ['whatsapp', /whatsapp/], ['linkedin', /linkedin|lnkd/], ['github', /github/], ['google', /google\./], ['itch', /itch\.io/]];
+const BOT = /bot|crawl|spider|headless|preview|vercel|lighthouse|scan|curl|python|monitor/i;
 async function visit(request, b) {
+  if (BOT.test(request.headers.get('user-agent') || '')) return json({ ok: true });
   const who = hash(b.pid), day = cairo(0), rate = 'vrate:' + hash((request.headers.get('x-forwarded-for') || '').split(',')[0].trim());
   const [, hits] = await redis([['SET', rate, 0, 'EX', 60, 'NX'], ['INCR', rate]]);
   if (hits > LIMIT) return json({ error: 'too many' }, 429);
-  const [, , fresh] = await redis([['PFADD', 'v:' + day, who], ['EXPIRE', 'v:' + day, KEEP], ['PFADD', 'v:all', who]]);
+  const [, , fresh] = await redis([['PFADD', 'v2:' + day, who], ['EXPIRE', 'v2:' + day, KEEP], ['PFADD', 'v2:all', who]]);
   if (fresh) {
     const land = request.headers.get('x-vercel-ip-country') || '', ref = typeof b.ref === 'string' ? b.ref.slice(0, 100).toLowerCase() : '';
     const from = !ref ? 'direct' : (SOURCES.find(([, re]) => re.test(ref)) || ['other'])[0];
-    await redis([['HINCRBY', 'countries', /^[A-Z]{2}$/.test(land) ? land : '??', 1], ['HINCRBY', 'sources', from, 1]]);
+    await redis([['HINCRBY', 'countries2', /^[A-Z]{2}$/.test(land) ? land : '??', 1], ['HINCRBY', 'sources2', from, 1]]);
   }
   return json({ ok: true });
 }
 const pairs = flat => { const o = {}; for (let i = 0; i < (flat || []).length; i += 2) o[flat[i]] = +flat[i + 1]; return o; };
 async function stats() {
   const days = Array.from({ length: 7 }, (_, i) => cairo(i));
-  const got = await redis([['PFCOUNT', 'v:all'], ['PFCOUNT', 'p:all'], ['GET', 'total'], ['HGETALL', 'countries'], ['HGETALL', 'sources'], ['HGETALL', 'arena'],
-    ...days.flatMap(d => [['PFCOUNT', 'v:' + d], ['PFCOUNT', 'p:' + d], ['HGETALL', 's:' + d]])]);
+  const got = await redis([['PFCOUNT', 'v2:all'], ['PFCOUNT', 'p2:all'], ['GET', 'total'], ['HGETALL', 'countries2'], ['HGETALL', 'sources2'], ['HGETALL', 'arena'],
+    ...days.flatMap(d => [['PFCOUNT', 'v2:' + d], ['PFCOUNT', 'p2:' + d], ['HGETALL', 's2:' + d]])]);
   const [visitors, players, rounds, countries, sources, flat, ...rest] = got;
   return json({
     visitors, players, rounds: +rounds || 0, now: arena(flat).live.length, countries: pairs(countries), sources: pairs(sources),
@@ -132,8 +134,8 @@ export const POST = request => guard(async () => {
       out.push(['RPUSH', 'hits:' + b.by, JSON.stringify({ ko: 1, c: b.c })], ['EXPIRE', 'hits:' + b.by, 6]);
     if (secs < 3) out.splice(2, 2);
     const log = cairo(0);
-    out.push(['PFADD', 'p:' + log, who], ['EXPIRE', 'p:' + log, KEEP], ['PFADD', 'p:all', who],
-      ['HINCRBY', 's:' + log, 'rounds', 1], ['HINCRBY', 's:' + log, 'secs', Math.round(secs)], ['EXPIRE', 's:' + log, KEEP]);
+    out.push(['PFADD', 'p2:' + log, who], ['EXPIRE', 'p2:' + log, KEEP], ['PFADD', 'p2:all', who],
+      ['HINCRBY', 's2:' + log, 'rounds', 1], ['HINCRBY', 's2:' + log, 'secs', Math.round(secs)], ['EXPIRE', 's2:' + log, KEEP]);
     await redis(out);
     const [rank, ...rest] = await redis([['ZREVRANK', day, member], ...BOARD()]);
     return json({ rank: rank + 1, ...board(rest) });
