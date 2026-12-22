@@ -34,7 +34,7 @@ A new danger arrives with each of the first waves: hunters, walls, then bombs. E
 
 ```
 index.html       the game
-stats.html       visitor and player numbers (in Arabic)
+stats.html       visitor and player numbers
 api/hold.js      players, attacks, scores, stats
 og-v2.png     link preview image
 favicon.svg
