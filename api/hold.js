@@ -3,12 +3,18 @@
 // POST /api/hold { act, id, pid, c, x, y, s, ... } -> act: "start" | "beat" | "stop"
 // POST /api/hold { act: "visit", pid, ref }       -> counts a visit
 // GET  /api/hold?stats                            -> totals for stats.html
+// GET  /api/hold?ghosts                           -> recorded runs to race when nobody is live
+// POST /api/hold { act: "me", pid }               -> today's challenge progress and stars
 // Names travel as a number (c) that the page turns into words, so nobody can send their own text.
 import { createHash } from 'node:crypto';
+import { dayOf, scoreCap, allowPower, checkRun, dailyFor, dailyProgress, trimStats } from '../rules.js';
 
 const STALE = 5_000;   // a player leaves the arena 5s after their last beat
 const NAMES = 1600;    // 40 x 40 words in index.html
 const LIMIT = 60;      // starts per minute from one network
+const GHOSTS = 16;     // recorded runs kept, one per player
+const MAX_BODY = 8000; // characters
+const ROUND = 1800;    // seconds a round may last
 
 const env = () => ({
   url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
@@ -33,22 +39,25 @@ async function redis(commands) {
 
 const json = (body, status = 200, cache = 'no-store') =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache } });
-const today = () => 'day:' + new Date().toISOString().slice(0, 10);
+const today = () => 'day:' + dayOf(Date.now());
 
 function arena(flat, skip) {
   const live = [], old = [], now = Date.now();
+  let own = null;
   for (let i = 0; i < (flat || []).length; i += 2) {
     const p = JSON.parse(flat[i + 1]);
+    if (flat[i] === skip) own = p;
     if (now - p.at > STALE) old.push(flat[i]);
     else if (flat[i] !== skip) live.push({ k: flat[i], c: p.c, x: p.x, y: p.y, s: p.s });
   }
-  return { live: live.sort((a, b) => b.s - a.s).slice(0, 12), old };
+  return { live: live.sort((a, b) => b.s - a.s).slice(0, 12), old, own };
 }
 const BOARD = () => [['LRANGE', 'recent', 0, 11], ['ZRANGE', today(), 0, 4, 'REV', 'WITHSCORES'], ['GET', 'total']];
 function board([recent, top, total]) {
   const list = [];
   for (let i = 0; i < top.length; i += 2) { const [k, c] = top[i].split(':'); list.push({ k, c: +c, s: +top[i + 1] }); }
-  return { recent: recent.map(r => JSON.parse(r)), top: list, total: +total || 0 };
+  const day = dayOf(Date.now());
+  return { recent: recent.map(r => JSON.parse(r)), top: list, total: +total || 0, day, daily: dailyFor(day) };
 }
 
 // Visitor numbers. People are counted with HyperLogLog, so only an estimate of the count is kept, not a list of IDs.
@@ -59,9 +68,8 @@ const SOURCES = [['reddit', /reddit|redd\.it/], ['x', /(^|\.)(x|twitter)\.com$|^
 const BOT = /bot|crawl|spider|headless|preview|vercel|lighthouse|scan|curl|python|monitor/i;
 async function visit(request, b) {
   if (BOT.test(request.headers.get('user-agent') || '')) return json({ ok: true });
-  const who = hash(b.pid), day = cairo(0), rate = 'vrate:' + hash((request.headers.get('x-forwarded-for') || '').split(',')[0].trim());
-  const [, hits] = await redis([['SET', rate, 0, 'EX', 60, 'NX'], ['INCR', rate]]);
-  if (hits > LIMIT) return json({ error: 'too many' }, 429);
+  const who = hash(b.pid), day = cairo(0);
+  if (await tooMany('vrate:', request)) return json({ error: 'too many' }, 429);
   const [, , fresh] = await redis([['PFADD', 'v2:' + day, who], ['EXPIRE', 'v2:' + day, KEEP], ['PFADD', 'v2:all', who]]);
   if (fresh) {
     const land = request.headers.get('x-vercel-ip-country') || '', ref = typeof b.ref === 'string' ? b.ref.slice(0, 100).toLowerCase() : '';
@@ -82,6 +90,62 @@ async function stats() {
   }, 200, 'public, max-age=0, s-maxage=20');
 }
 
+// Recorded runs live in their own keys and are never read as live players.
+async function ghosts() {
+  const [flat] = await redis([['HGETALL', 'ghosts']]);
+  const runs = [];
+  for (let i = 1; i < (flat || []).length; i += 2) try { runs.push(JSON.parse(flat[i])); } catch { /* skip a damaged run */ }
+  return json({ runs }, 200, 'public, max-age=0, s-maxage=30, stale-while-revalidate=60');
+}
+async function saveGhost(who, b, s, secs, now) {
+  if (!checkRun(b.path, b.marks, secs, s)) return;
+  const run = JSON.stringify({ k: who, c: b.c, s, d: Math.round(secs * 10) / 10, at: now, p: b.path, q: b.marks });
+  const [, , size] = await redis([['HSET', 'ghosts', who, run], ['ZADD', 'ghosts:at', now, who], ['ZCARD', 'ghosts:at'], ['EXPIRE', 'ghosts', KEEP], ['EXPIRE', 'ghosts:at', KEEP]]);
+  if (size > GHOSTS) {
+    const [out] = await redis([['ZPOPMIN', 'ghosts:at', size - GHOSTS]]), gone = out.filter((_, i) => i % 2 === 0);
+    if (gone.length) await redis([['HDEL', 'ghosts', ...gone]]);
+  }
+}
+
+// Daily challenges. The server works out progress itself and gives each star once.
+const dailyKey = (day, who) => 'daily:' + day + ':' + who;
+const showDaily = (day, have, stars) => ({ day, list: dailyFor(day), best: [0, 1, 2].map(i => have['p' + i] || 0), done: [0, 1, 2].map(i => !!have['d' + i]), stars: +stars || 0 });
+async function me(request, b) {
+  if (await tooMany('mrate:', request)) return json({ error: 'too many' }, 429);
+  const who = hash(b.pid), day = dayOf(Date.now());
+  const [have, stars] = await redis([['HGETALL', dailyKey(day, who)], ['HGET', 'stars', who]]);
+  return json({ daily: showDaily(day, pairs(have), stars) });
+}
+async function settleDaily(who, day, stat) {
+  const key = dailyKey(day, who), list = dailyFor(day), [flat] = await redis([['HGETALL', key]]), have = pairs(flat);
+  const got = list.map(c => dailyProgress(c, stat)), write = [], claims = [];
+  got.forEach((v, i) => {
+    if (v > (have['p' + i] || 0)) { write.push('p' + i, v); have['p' + i] = v; }
+    if (v >= list[i].n && !have['d' + i]) claims.push(i);
+  });
+  if (write.length || claims.length) {
+    // HSETNX answers 1 to one caller only, so two rounds ending together cannot both be paid.
+    const won = await redis([...claims.map(i => ['HSETNX', key, 'd' + i, 1]), ...(write.length ? [['HSET', key, ...write]] : []), ['EXPIRE', key, 3 * 86400]]);
+    claims.forEach(i => { have['d' + i] = 1; });
+    const fresh = claims.filter((_, j) => won[j] === 1);
+    if (fresh.length) {
+      const [stars] = await redis([['HINCRBY', 'stars', who, fresh.length]]);
+      return { ...showDaily(day, have, stars), fresh };
+    }
+  }
+  const [stars] = await redis([['HGET', 'stars', who]]);
+  return { ...showDaily(day, have, stars), fresh: [] };
+}
+
+// The address is hashed, used only for the rate limit, and expires after a minute.
+async function tooMany(name, request) {
+  const key = name + hash((request.headers.get('x-forwarded-for') || '').split(',')[0].trim());
+  const [, hits] = await redis([['SET', key, 0, 'EX', 60, 'NX'], ['INCR', key]]);
+  return hits > LIMIT;
+}
+// What the server remembers about a round: t start, and the power-ups it accepted.
+const openRound = text => { if (!text) return null; const v = JSON.parse(text); return typeof v === 'number' ? { t: v } : v; };
+
 async function guard(run) {
   if (!env().url || !env().token) return json({ error: 'database not connected' }, 503);
   try { return await run(); } catch (e) { console.error(e); return json({ error: 'unavailable' }, 502); }
@@ -89,45 +153,57 @@ async function guard(run) {
 
 export const GET = request => guard(async () => {
   if (new URL(request.url, 'http://x').searchParams.has('stats')) return stats();
+  if (new URL(request.url, 'http://x').searchParams.has('ghosts')) return ghosts();
   const [flat, ...rest] = await redis([['HGETALL', 'arena'], ...BOARD()]);
   return json({ live: arena(flat).live, ...board(rest) }, 200, 'public, max-age=0, s-maxage=2');
 });
 
 export const POST = request => guard(async () => {
   let b;
-  try { b = await request.json(); } catch { return json({ error: 'bad request' }, 400); }
+  try { const text = await request.text(); if (text.length > MAX_BODY) return json({ error: 'too large' }, 413); b = JSON.parse(text); } catch { return json({ error: 'bad request' }, 400); }
   const uuid = /^[0-9a-f-]{36}$/, unit = v => Number.isFinite(v) && v >= 0 && v <= 1;
   if (b && b.act === 'visit' && uuid.test(b.pid)) return visit(request, b);
+  if (b && b.act === 'me' && uuid.test(b.pid)) return me(request, b);
   if (!b || !uuid.test(b.id) || !uuid.test(b.pid) || !Number.isInteger(b.c) || b.c < 0 || b.c >= NAMES
     || !unit(b.x) || !unit(b.y) || !Number.isInteger(b.s) || b.s < 0) return json({ error: 'bad request' }, 400);
   const now = Date.now(), key = hash(b.id), who = hash(b.pid), round = 'round:' + key;
-  const state = s => ['HSET', 'arena', key, JSON.stringify({ c: b.c, x: b.x, y: b.y, s, at: now })];
+  const state = (s, t0) => ['HSET', 'arena', key, JSON.stringify({ c: b.c, x: b.x, y: b.y, s, at: now, t: t0 })];
 
   if (b.act === 'start') {
-    // The address is hashed, used only for the rate limit, and expires after a minute.
-    const rate = 'rate:' + hash((request.headers.get('x-forwarded-for') || '').split(',')[0].trim());
-    const [, hits] = await redis([['SET', rate, 0, 'EX', 60, 'NX'], ['INCR', rate]]);
-    if (hits > LIMIT) return json({ error: 'too many' }, 429);
-    const [fresh, flat] = await redis([['SET', round, now, 'EX', 900, 'NX'], ['HGETALL', 'arena']]);
+    if (await tooMany('rate:', request)) return json({ error: 'too many' }, 429);
+    const [fresh, flat] = await redis([['SET', round, JSON.stringify({ t: now }), 'EX', ROUND, 'NX'], ['HGETALL', 'arena']]);
     if (!fresh) return json({ error: 'bad request' }, 400);
     const { live, old } = arena(flat, key);
-    await redis([state(0), ['INCR', 'total'], ...(old.length ? [['HDEL', 'arena', ...old]] : [])]);
+    await redis([state(0, now), ['INCR', 'total'], ...(old.length ? [['HDEL', 'arena', ...old]] : [])]);
     return json({ live, who });
   }
 
   if (b.act === 'beat') {
-    const [flat, hits] = await redis([['HGETALL', 'arena'], ['LPOP', 'hits:' + key, 5], state(b.s)]);
-    const { live } = arena(flat, key), h = b.hit;
+    const [flat, hits] = await redis([['HGETALL', 'arena'], ['LPOP', 'hits:' + key, 5]]);
+    const { live, own } = arena(flat, key), h = b.hit;
+    let rec = null;
+    // Only a round that was really started may appear in the arena.
+    if (!own || !own.t || now - own.t > ROUND * 1000 || b.up) {
+      const [text] = await redis([['GET', round]]);
+      rec = openRound(text);
+      if (!rec) return json({ error: 'no round' }, 410);
+    }
+    const t0 = rec ? rec.t : own.t, cap = scoreCap((now - t0) / 1000, Math.ceil((now - t0) / 11000));
+    const write = [state(Math.min(b.s, cap), t0)], next = b.up && allowPower(rec, b.up, now);
+    if (next) write.push(['SET', round, JSON.stringify(next), 'EX', ROUND]);
     if (h && [0, 1, 2].includes(h.k) && live.some(p => p.k === h.to))
-      await redis([['RPUSH', 'hits:' + h.to, JSON.stringify({ k: h.k, c: b.c, from: key })], ['EXPIRE', 'hits:' + h.to, 6]]);
+      write.push(['RPUSH', 'hits:' + h.to, JSON.stringify({ k: h.k, c: b.c, from: key })], ['EXPIRE', 'hits:' + h.to, 6]);
+    await redis(write);
     return json({ live, hits: (hits || []).map(x => JSON.parse(x)) });
   }
 
   if (b.act === 'stop') {
-    const [started] = await redis([['GETDEL', round], ['HDEL', 'arena', key]]);
-    if (!started) return json({ error: 'bad request' }, 400);
+    const [text] = await redis([['GETDEL', round], ['HDEL', 'arena', key]]);
+    let rec = openRound(text);
+    if (!rec) return json({ error: 'bad request' }, 400);
+    if (b.up) rec = allowPower(rec, b.up, now) || rec;
     // A score cannot be higher than the time really played allows.
-    const secs = (now - started) / 1000, s = Math.min(b.s, Math.floor(secs * 4 + 15)), day = today(), member = who + ':' + b.c;
+    const secs = (now - rec.t) / 1000, s = Math.min(b.s, scoreCap(secs, rec.doubles)), day = today(), member = who + ':' + b.c;
     const out = [['ZADD', day, 'GT', s, member], ['EXPIRE', day, 172800],
       ['LPUSH', 'recent', JSON.stringify({ k: who, c: b.c, s, d: Math.round(secs) })], ['LTRIM', 'recent', 0, 11]];
     if (typeof b.by === 'string' && /^[0-9a-f]{12}$/.test(b.by) && b.by !== key)
@@ -137,8 +213,10 @@ export const POST = request => guard(async () => {
     out.push(['PFADD', 'p2:' + log, who], ['EXPIRE', 'p2:' + log, KEEP], ['PFADD', 'p2:all', who],
       ['HINCRBY', 's2:' + log, 'rounds', 1], ['HINCRBY', 's2:' + log, 'secs', Math.round(secs)], ['EXPIRE', 's2:' + log, KEEP]);
     await redis(out);
+    // The day a round started decides which challenges it counts for.
+    const [daily] = await Promise.all([settleDaily(who, dayOf(rec.t), trimStats(b.st, secs, s, rec)), saveGhost(who, b, s, secs, now)]);
     const [rank, ...rest] = await redis([['ZREVRANK', day, member], ...BOARD()]);
-    return json({ rank: rank + 1, ...board(rest) });
+    return json({ rank: rank + 1, ...board(rest), mine: daily });
   }
   return json({ error: 'bad request' }, 400);
 });

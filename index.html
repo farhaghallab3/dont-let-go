@@ -24,8 +24,8 @@ html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.45 Rubik,system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
 body.dark{--bg:#000}
 h1,h2,p,ol{margin:0;font-weight:500}
-canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer}
-canvas:focus{outline:0}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer}
+#c:focus{outline:0}
 #score{position:fixed;inset:0;display:grid;place-items:center;font-size:min(48vw,320px);font-weight:700;line-height:1;letter-spacing:-.04em;opacity:.08;font-variant-numeric:tabular-nums}
 header{position:fixed;inset:0 0 auto;padding:18px 20px;pointer-events:none}
 h1{font-size:15px;font-weight:700}
@@ -38,6 +38,27 @@ li.me{font-weight:700}
 li.out{opacity:.4;text-decoration:line-through}
 #who{position:fixed;inset:auto 0 calc(44% + 64px);text-align:center;padding:0 20px;pointer-events:none}
 #name{font-size:32px;font-weight:700;line-height:1.1;text-wrap:balance}
+#dailybtn{position:fixed;top:14px;right:16px;min-height:44px;padding:6px 14px;border-width:1px;font-size:14px;font-weight:500}
+#daily{position:fixed;inset:0;padding:24px;background:var(--bg);overflow:auto}
+#daily section{width:min(420px,100%);margin:auto}
+#daily h2{font-size:34px;margin:0 0 6px;color:var(--ink)}
+#daily h3{font-size:18px;margin:32px 0 2px}
+.soft{color:var(--soft)}
+.task{padding:14px 0;border-bottom:1px solid #ffffff1f}
+.task div:first-child{display:flex;justify-content:space-between;gap:16px;font-size:17px}
+.task b{font-weight:500;color:var(--soft);white-space:nowrap;flex:none}
+.task.done b{color:var(--me)}
+.meter{height:6px;border-radius:3px;background:#ffffff1a;margin-top:9px;overflow:hidden}
+.meter i{display:block;height:100%;border-radius:3px;background:var(--me)}
+#skins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+#skins button{min-height:92px;padding:8px 2px;border-radius:12px;border:2px solid transparent;font-size:13px;font-weight:500}
+#skins button[aria-pressed=true]{border-color:var(--me)}
+#skins button:disabled{cursor:default;color:var(--soft)}
+#skins button:disabled canvas{opacity:.3}
+#skins canvas{position:static;width:48px;height:48px;display:block;margin:0 auto 2px;cursor:inherit}
+#dailyline{min-height:0;padding:4px 0;margin-top:8px;border:0;border-radius:0;text-align:start;font-weight:500;font-size:17px;text-decoration:underline;text-underline-offset:4px}
+li.ghost i{background:none!important;border:2px dashed var(--soft)}
+li.ghost{color:var(--soft)}
 #aim{margin-top:6px;font-size:16px;color:var(--soft);text-wrap:balance}
 #how{position:fixed;top:calc(56% + 62px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);margin:0;padding:0;list-style:none;pointer-events:none;font-size:16px}
 #how li{gap:12px;padding:4px 0}
@@ -64,15 +85,23 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 <canvas id="c" tabindex="0" role="application" aria-label="Hold and drag to move. Dodge white shapes, collect coloured dots. On a keyboard, hold Space and steer with the arrow keys."></canvas>
 <header><h1>Don't let go</h1><p id="boardhead"></p><ol id="board"></ol></header>
 <div id="who"><div id="name"></div><p id="aim"></p></div>
+<button id="dailybtn"></button>
 <ul id="how"><li><i class="white"></i>Dodge anything white</li><li><i class="mine"></i>Collect 8 of these to blast rivals</li><li><i class="hold"></i>Lift your finger and you're out</li></ul>
 <div id="msg" aria-live="polite"></div>
 <p id="foot"></p>
+<div id="daily" hidden role="dialog" aria-labelledby="dtitle"><section>
+<h2 id="dtitle">Daily challenges</h2><p class="soft" id="reset"></p>
+<div id="tasks"></div>
+<h3>Skins</h3><p class="soft" id="stars"></p><div id="skins"></div>
+<nav><button id="close">Done</button></nav>
+</section></div>
 <div id="end" hidden role="dialog" aria-labelledby="res"><section id="card" tabindex="-1">
-<h2 id="res"></h2><p id="story"></p><p id="rank"></p><p id="quest"></p>
+<h2 id="res"></h2><p id="story"></p><p id="rank"></p><p id="quest"></p><button id="dailyline" hidden></button>
 <div id="topbox" hidden><p>Best today</p><ol id="top"></ol></div>
 <nav><button id="again">Hold to play again</button><button id="copy">Challenge a friend</button></nav>
 </section></div>
-<script>
+<script type="module">
+import * as R from './rules.js';
 {
 const $=i=>document.getElementById(i),c=$('c'),g=c.getContext('2d');
 // 40 x 40 words. The server only ever sees the number.
@@ -91,10 +120,11 @@ let code=parseInt(store.get('dlg-name'));if(!(code>=0&&code<1600)){code=Math.flo
 let mine=store.get('dlg-who'),level=Math.max(1,parseInt(store.get('dlg-level'))||1),played=parseInt(store.get('dlg-played'))||0;
 let W,H,mode='idle',t=0,clock=0,last=0,msgUntil=0,shown='';
 let me={x:0,y:0},ptr=null,finger=null,keys=false,held={};
-let foes=[],gems=[],bits=[],texts=[],bombs=[],waves=[],flying=[],shake=0,freeze=0,safe=0,shield=true,charge=0,chain=0,chainAt=0,nextFoe=0,nextEvent=0,wave=0,dark=0,rush=0,extra=0,coach=0,stat={},done=false;
-let rivals=new Map(),targets=[],passed=new Set(),lastHit=null,world=null,offline=false,round=null,joined=null,sending=null,beatAt=0,busy=false,shot=null;
-// The server allows at most this much for the time played.
-const score=()=>Math.min(Math.floor(t)+extra,Math.floor(t*4+10));
+let foes=[],gems=[],bits=[],texts=[],bombs=[],waves=[],flying=[],shake=0,freeze=0,safe=0,shield=true,charge=0,chain=0,chainAt=0,nextFoe=0,nextEvent=0,wave=0,dark=0,rush=0,extra=0,coach=0,powers=R.freshPowers(),orb=null,nextOrb=0,base=0,doubles=0,pickups=[],path=[],marks=[],mineToday=null,dailyShown='',skin=0,stat={},done=false;
+let rivals=new Map(),ghosts=[],runs=[],runsAt=-1e9,targets=[],passed=new Set(),lastHit=null,world=null,offline=false,skew=0,round=null,joined=null,sending=null,beatAt=0,busy=false,shot=null;
+// The server allows at most this much for the time played and the Double Scores it accepted.
+const score=()=>Math.min(Math.floor(base)+extra,R.scoreCap(t,doubles)-5);
+const earn=n=>{const v=R.points(n,powers);extra+=v;return v};
 
 /* one goal per level, so a round alone still has a point */
 function goal(l){
@@ -120,27 +150,35 @@ function burst(x,y,col,n=8,v=160){for(let i=0;i<n;i++){const a=Math.random()*6.2
 async function api(body){
   try{
     const res=await fetch('/api/hold',body?{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
-    if(!res.ok)throw 0;offline=false;return await res.json();
+    if(!res.ok)throw 0;offline=false;
+    // Follow the server's clock when the device's is wrong, so the day changes for everyone together.
+    const off=Date.parse(res.headers.get('date'))-Date.now();skew=Math.abs(off)>12e4?off:0;return await res.json();
   }catch{offline=true;return null}
 }
-const packet=act=>({act,id:round,pid,c:code,x:+U(me.x).toFixed(3),y:+V(me.y).toFixed(3),s:score()});
+const packet=act=>({act,...(pickups.length?{up:pickups.shift()}:{}),id:round,pid,c:code,x:+U(me.x).toFixed(3),y:+V(me.y).toFixed(3),s:score()});
 function sync(live){
   const seen=new Set();
   for(const p of live){
     seen.add(p.k);const r=rivals.get(p.k);
     if(r){r.tx=p.x;r.ty=p.y;r.s=p.s}
-    else{rivals.set(p.k,{k:p.k,c:p.c,x:p.x,y:p.y,tx:p.x,ty:p.y,s:p.s,alive:true});if(mode==='play'&&t>2)say(nameOf(p.c)+' joined')}
+    else{if(ghosts.length){ghosts=[];if(mode==='play')say('A live player is here. Ghosts are gone')}rivals.set(p.k,{k:p.k,c:p.c,x:p.x,y:p.y,tx:p.x,ty:p.y,s:p.s,alive:true});if(mode==='play'&&t>2)say(nameOf(p.c)+' joined')}
   }
   for(const r of rivals.values())if(r.alive&&!seen.has(r.k)){r.alive=false;if(mode==='play'){burst(X(r.x),Y(r.y),colOf(r.c),12);say(nameOf(r.c)+' is out!');tone(300,.25,120,'triangle')}else rivals.delete(r.k)}
 }
+async function loadRuns(){
+  if(performance.now()-runsAt<60000)return;runsAt=performance.now();
+  try{const res=await fetch('/api/hold?ghosts');if(res.ok)runs=(await res.json()).runs||[]}catch{}
+}
+async function loadDaily(){const w=await api({act:'me',pid});if(w?.daily){mineToday=w.daily;dailyText()}}
 async function poll(){
   if(mode==='play'||document.hidden)return;
   const w=await api();if(mode==='play')return;
-  if(w){world=w;w.live=w.live.filter(p=>p.c!==code)}if(mode==='idle'){if(w)sync(w.live);idleText()}
+  if(w){world=w;w.live=w.live.filter(p=>p.c!==code)}if(mode==='idle'){if(w)sync(w.live);if(!rivals.size)loadRuns();idleText()}
 }
 function idleText(){
+  dailyText();
   const n=world?world.live.length:0;
-  $('foot').textContent=goalText()+(offline?'\nOffline, practice only':n?`\n${n} playing now`:'');
+  $('foot').textContent=goalText()+(offline?'\nOffline, practice only':n?`\n${n} playing now`:runs.length?'\nNobody is live. Race ghosts of past rounds':'');
   const lead=world?.top[0];
   $('aim').textContent=!lead?'Survive and set the score to beat':lead.k===mine&&lead.c===code?`You lead today with ${num(lead.s)}. Defend it!`:`Beat ${nameOf(lead.c)}'s ${num(lead.s)} to lead today`;
   $('boardhead').textContent=world?.top.length?'Best today':'';
@@ -148,7 +186,7 @@ function idleText(){
 }
 function fill(ol,rows){
   ol.replaceChildren(...rows.map(r=>{const li=document.createElement('li'),i=document.createElement('i'),n=document.createElement('span'),s=document.createElement('span');
-    i.style.background=colOf(r.c);n.textContent=nameOf(r.c)+(r.me?' (you)':r.best?"'s best":'');s.textContent=num(r.s);if(r.me)li.className='me';else if(r.out)li.className='out';li.append(i,n,s);return li}));
+    i.style.background=colOf(r.c);n.textContent=nameOf(r.c)+(r.me?' (you)':r.ghost?' ghost':r.best?"'s best":'');s.textContent=num(r.s);li.className=[r.me?'me':'',r.ghost?'ghost':'',r.out?'out':''].filter(Boolean).join(' ');li.append(i,n,s);return li}));
 }
 async function beat(){
   if(busy)return;busy=true;const id=round,p=packet('beat');if(shot){p.hit=shot;shot=null}
@@ -159,9 +197,55 @@ async function beat(){
     if(h.ko){extra+=10;say(`You knocked out ${nameOf(h.c)}! +10`,2.5);tone(500,.3,1400,'square');buzz(60)}
     else{const a=rivals.get(h.from);flying.push({a:0,x:a?X(a.x):W/2,y:a?Y(a.y):0,to:()=>me,land(){
       lastHit={from:h.from,c:h.c,at:t};say(`${nameOf(h.c)} sent you ${FX[h.k]}!`);tone(200,.35,70,'sawtooth');buzz([60,40,60]);
-      if(h.k===0)dark=5;else if(h.k===1)for(let i=0;i<4;i++)hunter();else rush=5}})}
+      if(h.k===0)dark=5;else if(h.k===1)for(let i=0;i<4;i++)hunter();else if(powers.slow>0)powers={...powers,slow:0};else rush=5}})}
   }
 }
+
+/* daily challenges */
+let dayList=['',[]];
+const dayInfo=()=>{const day=R.dayOf(Date.now()+skew),m=mineToday?.day===day?mineToday:null;if(dayList[0]!==day)dayList=[day,R.dailyFor(day)];return{day,list:dayList[1],best:m?.best||[0,0,0],done:m?.done||[false,false,false],stars:mineToday?.stars||0}};
+const live3=()=>{const d=dayInfo();return d.list.map((q,i)=>({q,done:d.done[i]||justDone.has(d.day+i),best:Math.max(d.best[i],mode==='play'?R.dailyProgress(q,stat):0)}))};
+const justDone=new Set();
+function dailyText(){
+  const d=dayInfo(),n=d.done.filter(Boolean).length;$('dailybtn').textContent=`Daily ${n}/3`;
+  if($('daily').hidden)return;
+  const left=R.untilReset(Date.now()+skew),h=Math.floor(left/36e5),m=Math.floor(left%36e5/6e4);
+  $('reset').textContent=n===3?`All done. New ones in ${h}h ${m}m`:`New ones in ${h}h ${m}m. Each one gives a star`;
+  const key=JSON.stringify([d,skin]);if(key===dailyShown)return;dailyShown=key;
+  $('tasks').replaceChildren(...d.list.map((q,i)=>{const row=document.createElement('div'),top=document.createElement('div'),a=document.createElement('span'),b=document.createElement('b'),bar=document.createElement('div'),fillBar=document.createElement('i');
+    row.className='task'+(d.done[i]?' done':'');bar.className='meter';a.textContent=R.dailyText(q);b.textContent=d.done[i]?'Done, 1 star':`${d.best[i]} of ${q.n}`;fillBar.style.width=(d.done[i]?100:d.best[i]/q.n*100)+'%';
+    top.append(a,b);bar.append(fillBar);row.append(top,bar);return row}));
+  const next=R.SKINS.find(k=>k.stars>d.stars);
+  $('stars').textContent=`You have ${d.stars} star${d.stars===1?'':'s'}. `+(next?`${next.stars-d.stars} more for ${next.name}`:'Every skin is open');
+  $('skins').replaceChildren(...R.SKINS.map((k,i)=>{const b=document.createElement('button'),v=document.createElement('canvas'),open=k.stars<=d.stars;v.width=v.height=96;const q=v.getContext('2d');q.scale(2,2);ball(q,24,24,14,colOf(code),i,1);
+    b.append(v,open?k.name:`${k.stars} star${k.stars===1?'':'s'}`);b.disabled=!open;b.setAttribute('aria-pressed',i===skin);b.setAttribute('aria-label',open?k.name:`${k.name}, opens at ${k.stars} stars`);b.onclick=()=>{skin=i;store.set('dlg-skin',i);dailyText()};return b}));
+}
+function openDaily(){$('end').hidden=true;if(mode==='over')reset();$('daily').hidden=false;dailyShown='';dailyText();$('close').focus({preventScroll:true});$('daily').scrollTop=0}
+function closeDaily(){$('daily').hidden=true;c.focus({preventScroll:true})}
+const skinOk=()=>{const i=parseInt(store.get('dlg-skin'))||0;skin=R.SKINS[i]&&R.SKINS[i].stars<=(mineToday?.stars||0)?i:0};
+// Cosmetic only: the size that can be hit is always the same.
+function ball(q,x,y,r,col,k,time){
+  const dot=(a,b,z,f)=>{q.fillStyle=f;q.beginPath();q.arc(a,b,z,0,7);q.fill()},ring=(z,w)=>{q.lineWidth=w;q.strokeStyle=col;q.beginPath();q.arc(x,y,z,0,7);q.stroke()};
+  if(k===1)ring(r*.7,r*.6);
+  else if(k===2){ring(r*.82,r*.34);dot(x,y,r*.36,col)}
+  else if(k===3){dot(x,y,r,col);q.fillStyle='#ffffff66';q.beginPath();q.arc(x,y,r,time*2,time*2+Math.PI);q.fill()}
+  else if(k===4){dot(x,y,r*.62,col);dot(x+Math.cos(time*4)*r*.88,y+Math.sin(time*4)*r*.88,r*.24,col)}
+  else if(k===5){for(let i=0;i<5;i++){const a=time+i*1.2566;dot(x+Math.cos(a)*r*.56,y+Math.sin(a)*r*.56,r*.44,col)}dot(x,y,r*.34,'#ffffffaa')}
+  else if(k===6){for(let i=3;i;i--){q.globalAlpha*=.6;dot(x-Math.cos(time*3)*r*.32*i,y-Math.sin(time*3)*r*.32*i,r*(1-i*.17),col)}q.globalAlpha=Math.min(1,q.globalAlpha/.216);dot(x,y,r*.9,col)}
+  else dot(x,y,r,col);
+}
+
+/* power-ups */
+const PCOL={slow:'#7db4ff',magnet:'#ff7a7a',double:'#ffd34d',life:'#7de08a'};
+function newOrb(){
+  for(let i=0;i<30;i++){const x=rnd(45,W-45),y=rnd(110,H-110);if(Math.hypot(x-me.x,y-me.y)>120){orb={x,y,k:R.pickPower(Math.random(),powers),age:0};return}}
+}
+function takeOrb(){
+  const k=orb.k;orb=null;nextOrb=t+rnd(R.POWER_GAP,R.POWER_GAP+R.POWER_SPREAD);stat.ups++;stat.pure=Math.min(stat.pure,t);sealed=true;
+  powers=R.takePower(powers,k);pickups.push(k);beatAt=Math.min(beatAt,t+.1);if(k==='double')doubles++;if(k==='slow')rush=0;
+  say(R.POWERS[k].name+'!');burst(me.x,me.y,PCOL[k],14,200);waves.push({x:me.x,y:me.y,r:0,max:70,v:260,col:PCOL[k],soft:true});tone(520,.12,780,'triangle');setTimeout(()=>tone(780,.18,1040,'triangle'),90);buzz(30);
+}
+let sealed=false,hitYet=false;
 
 /* things that hurt */
 function edge(m=20){const k=Math.floor(Math.random()*4);return k===0?{x:rnd(0,W),y:-m}:k===1?{x:W+m,y:rnd(0,H)}:k===2?{x:rnd(0,W),y:H+m}:{x:-m,y:rnd(0,H)}}
@@ -179,7 +263,7 @@ function bomb(){for(let i=0;i<30;i++){const x=rnd(50,W-50),y=rnd(70,H-70);if(Mat
 function gem(){for(let i=0;i<30;i++){const x=rnd(30,W-30),y=rnd(90,H-90);if(Math.hypot(x-me.x,y-me.y)>85){gems.push({x,y,age:0});return}}}
 
 function blast(){
-  charge=0;shield=true;stat.blast++;extra+=3;freeze=.06;shake=.35;waves.push({x:me.x,y:me.y,r:0,max:Math.hypot(W,H),v:1100});
+  charge=0;shield=true;stat.blast++;earn(3);freeze=.06;shake=.35;waves.push({x:me.x,y:me.y,r:0,max:Math.hypot(W,H),v:1100});
   tone(120,.5,40,'sawtooth',.16);tone(600,.35,1500);buzz(50);
   const r=[...rivals.values()].filter(r=>r.alive).sort((a,b)=>b.s-a.s)[0];
   if(r){const k=Math.floor(Math.random()*3);shot={to:r.k,k};beatAt=t;say(`Blast! ${FX[k]} sent to ${nameOf(r.c)}`);
@@ -187,11 +271,13 @@ function blast(){
   else say('Blast!',1);
 }
 function start(k){
+  powers=R.freshPowers();orb=null;nextOrb=R.POWER_FIRST+rnd(0,3);base=doubles=0;pickups=[];path=[];marks=[];sealed=hitYet=false;$('daily').hidden=true;$('dailybtn').hidden=true;
   mode='play';t=extra=wave=charge=chain=chainAt=dark=rush=shake=freeze=0;shield=true;safe=1;done=false;lastHit=shot=null;busy=false;
-  foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];stat={dots:0,close:0,blast:0,wave:1,score:0};nextFoe=.6;nextEvent=5;keys=k;passed=new Set();
+  foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];stat={dots:0,close:0,blast:0,wave:1,score:0,time:0,clean:0,pure:0,ups:0};nextFoe=.6;nextEvent=5;keys=k;passed=new Set();
   me={x:W/2,y:H*.56};round=uuid();beatAt=1.2;$('who').hidden=$('how').hidden=true;$('end').hidden=true;$('foot').textContent='';$('msg').textContent='';
   for(const r of[...rivals.values()])if(!r.alive)rivals.delete(r.k);
-  targets=(world?.top||[]).filter(q=>q.k!==mine&&q.c!==code).slice(0,2);
+  ghosts=rivals.size?[]:R.pickGhosts(runs,mine,parseInt(store.get('dlg-best2'))||0,Date.now()+skew).map(run=>({run,...R.runAt(run,0),tail:[]}));
+  targets=ghosts.length?[]:(world?.top||[]).filter(q=>q.k!==mine&&q.c!==code).slice(0,2);
   coach=played<3?1:0;say(coach?'Drag to collect the dots in your colour':goalText(),4);played++;store.set('dlg-played',played);tone(440,.12,660);
   joined=api(packet('start')).then(r=>{if(r){mine=r.who;store.set('dlg-who',mine);if(mode==='play')sync(r.live)}return r});
 }
@@ -199,20 +285,23 @@ function finish(why){
   if(mode!=='play')return;mode='over';finger=null;keys=false;held={};stat.score=score();
   const s=score(),all=[...rivals.values()].map(r=>({c:r.c,s:r.s})),beaten=all.filter(r=>r.s<s).sort((a,b)=>b.s-a.s),pos=all.length-beaten.length-all.filter(r=>r.s===s).length+1,by=lastHit&&t-lastHit.at<5?lastHit:null;
   const p=packet('stop');if(by)p.by=by.from;
+  p.st={dots:stat.dots,close:stat.close,blast:stat.blast,clean:Math.floor(stat.clean),pure:Math.floor(stat.pure)};
+  if(t>=R.RUN_MIN_SECS){p.path=R.packPath(path);p.marks=R.packScores(marks)}
   const best=parseInt(store.get('dlg-best2'))||0,record=s>best;if(record)store.set('dlg-best2',s);
   $('res').textContent=all.length?(pos===1?'You won':`${ord(pos)} of ${all.length+1}`):num(s);
-  $('story').textContent=[by?`${nameOf(by.c)} knocked you out.`:why==='hit'?'':'You let go.',beaten.length?`You beat ${nameOf(beaten[0].c)}${beaten.length>1?` and ${beaten.length-1} more`:''}.`:!all.length&&targets[0]?(s>targets[0].s?`You beat ${nameOf(targets[0].c)}'s best.`:`${targets[0].s-s+1} more to beat ${nameOf(targets[0].c)}.`):'',record&&best?'New personal best!':best?`Your best is ${Math.max(best,s)}.`:''].filter(Boolean).join(' ');
+  $('story').textContent=[by?`${nameOf(by.c)} knocked you out.`:why==='hit'?'':'You let go.',beaten.length?`You beat ${nameOf(beaten[0].c)}${beaten.length>1?` and ${beaten.length-1} more`:''}.`:!all.length&&ghosts.length?ghosts.map(q=>`${s>q.run.s?'You beat':`${q.run.s-s+1} more to beat`} ${nameOf(q.run.c)}'s ghost`).join('. ')+'.':!all.length&&targets[0]?(s>targets[0].s?`You beat ${nameOf(targets[0].c)}'s best.`:`${targets[0].s-s+1} more to beat ${nameOf(targets[0].c)}.`):'',record&&best?'New personal best!':best?`Your best is ${Math.max(best,s)}.`:''].filter(Boolean).join(' ');
   const q=goal(level);
   $('quest').textContent=done?`Goal done. Next: ${q.text(q.n)}`:`Level ${level}: ${q.text(q.n)} (${Math.min(q.n,stat[q.key])} of ${q.n})`;
-  $('rank').textContent=nameOf(code)+', score '+s;$('topbox').hidden=true;$('copy').textContent='Challenge a friend';$('msg').textContent='';
+  $('rank').textContent=nameOf(code)+', score '+s;$('topbox').hidden=$('dailyline').hidden=true;$('copy').textContent='Challenge a friend';$('msg').textContent='';
   const id=round;burst(me.x,me.y,colOf(code),26,260);shake=calm?0:.5;tone(240,.5,60,'sawtooth',.14);buzz(120);
   setTimeout(()=>{if(mode==='over'&&round===id){$('end').hidden=false;$('card').focus();if(record||(pos===1&&all.length))tone(523,.4,1046,'triangle')}},550);
   (document.hidden?api(p):Promise.all([joined,sending]).then(()=>api(p))).then(w=>{
-    if(!w)return;world={...w,live:[]};if(mode!=='over'||round!==id)return;
+    if(!w)return;world={...w,live:[]};if(w.mine){mineToday=w.mine;for(const i of w.mine.fresh)justDone.delete(w.mine.day+i)}runsAt=Math.min(runsAt,performance.now()-50000);if(mode!=='over'||round!==id)return;
     $('rank').textContent=`${nameOf(code)}, score ${s}. You are ${ord(w.rank)} today.`;fill($('top'),w.top.map(q=>({c:q.c,s:q.s,me:q.k===mine&&q.c===code})));$('topbox').hidden=!w.top.length;
+    if(w.mine){const n=w.mine.fresh.length;$('dailyline').textContent=(n?`+${n} star${n>1?'s':''}! `:'')+`Daily challenges ${w.mine.done.filter(Boolean).length} of 3`;$('dailyline').hidden=false}
   });
 }
-function reset(){mode='idle';rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';shown='';idleText();poll();c.focus({preventScroll:true})}
+function reset(){mode='idle';ghosts=[];orb=null;powers=R.freshPowers();$('dailybtn').hidden=false;rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';shown='';idleText();poll();c.focus({preventScroll:true})}
 
 function step(dt){
   clock+=dt;shake=Math.max(0,shake-dt);
@@ -221,7 +310,11 @@ function step(dt){
   for(const r of rivals.values()){const k=Math.min(1,dt*2.2);r.x+=(r.tx-r.x)*k;r.y+=(r.ty-r.y)*k;if(r.hurt>0)r.hurt-=dt}
   if(mode!=='play')return;
   if(freeze>0){freeze-=dt;return}
-  t+=dt;safe=Math.max(0,safe-dt);dark=Math.max(0,dark-dt);rush=Math.max(0,rush-dt);
+  t+=dt;base+=dt*(powers.double>0?2:1);powers=R.tickPowers(powers,dt);safe=Math.max(0,safe-dt);
+  stat.time=t;if(!hitYet)stat.clean=t;if(!sealed)stat.pure=t;
+  if(path.length<R.RUN_MAX&&t>=path.length*R.RUN_STEP)path.push([U(me.x),V(me.y)]);
+  if(marks.length<R.RUN_MAX*R.RUN_STEP&&t>=marks.length)marks.push(score());
+  for(const q of ghosts){const was=q.over;Object.assign(q,R.runAt(q.run,t));if(!q.over&&Math.floor(t*12)!==q.tick){q.tick=Math.floor(t*12);q.tail.push([q.x,q.y]);if(q.tail.length>7)q.tail.shift()}if(q.over&&!was){burst(X(q.x),Y(q.y),'#ffffff55',8,90);say(`${nameOf(q.run.c)}'s ghost ended at ${Math.round(q.run.d)}s`)}}dark=Math.max(0,dark-dt);rush=Math.max(0,rush-dt);
   if(t>=beatAt){beatAt=t+1.2;beat()}
   if(keys){const q=380*dt;me.x+=((held.ArrowRight||0)-(held.ArrowLeft||0))*q;me.y+=((held.ArrowDown||0)-(held.ArrowUp||0))*q}
   me.x=clamp(me.x,ME,W-ME);me.y=clamp(me.y,ME,H-ME);
@@ -230,8 +323,10 @@ function step(dt){
   if(t>nextFoe){nextFoe=t+Math.max(.26,.8-t*.011);drifter()}
   if(t>nextEvent){nextEvent=t+Math.max(2.2,5-t*.03);const pool=[hunter,wall,bomb].slice(0,wave);if(pool.length)pool[Math.floor(Math.random()*pool.length)]();else drifter()}
   if(gems.length<3&&Math.random()<dt*2.2)gem();
-  const pace=rush?1.5:1;
-  for(const b of bombs){b.left-=dt;if(b.left<=0){for(let i=0;i<10;i++){const a=i*.6283;add(b.x,b.y,Math.cos(a)*165,Math.sin(a)*165,6)}tone(160,.2,60,'square',.07)}}bombs=bombs.filter(b=>b.left>0);
+  const pace=(rush?1.5:1)*(powers.slow>0?.45:1);
+  if(orb){orb.age+=dt;if(Math.hypot(orb.x-me.x,orb.y-me.y)<ME+18)takeOrb();else if(orb.age>R.POWER_STAY){orb=null;nextOrb=t+rnd(R.POWER_GAP-4,R.POWER_GAP)}}
+  else if(t>nextOrb)newOrb();
+  for(const b of bombs){b.left-=dt*pace;if(b.left<=0){for(let i=0;i<10;i++){const a=i*.6283;add(b.x,b.y,Math.cos(a)*165,Math.sin(a)*165,6)}tone(160,.2,60,'square',.07)}}bombs=bombs.filter(b=>b.left>0);
   for(const f of foes){
     f.age+=dt;
     if(f.hunt){const a=Math.atan2(me.y-f.y,me.x-f.x),v=Math.min(200,125+t*.8),k=Math.min(1,dt*2.4);f.vx+=(Math.cos(a)*v-f.vx)*k;f.vy+=(Math.sin(a)*v-f.vy)*k;if(f.age>f.life){f.dead=true;burst(f.x,f.y,INK,5,90)}}
@@ -240,25 +335,27 @@ function step(dt){
     if(f.dead)continue;
     const d=Math.hypot(f.x-me.x,f.y-me.y)-f.r-ME;
     if(d<-3&&!safe){
-      if(shield){shield=false;safe=1.3;shake=.3;freeze=.08;waves.push({x:me.x,y:me.y,r:0,max:150,v:600});say('Shield gone!');tone(180,.3,60,'square');buzz(80);break}
+      const hit=R.takeHit(shield,powers);hitYet=true;
+      if(hit.used){shield=hit.shield;powers=hit.held;safe=1.3;shake=.3;freeze=.08;waves.push({x:me.x,y:me.y,r:0,max:hit.used==='life'?220:150,v:600,col:hit.used==='life'?PCOL.life:undefined});say(hit.used==='life'?'Extra Life used!':'Shield gone!');tone(180,.3,60,'square');buzz(80);break}
       return finish('hit');
     }
-    if(d<15&&d>f.d&&!f.near&&!safe){f.near=1;stat.close++;extra++;pop(me.x,me.y-30,'Close! +1');tone(900,.08,1300,'sine',.06)}
+    if(d<15&&d>f.d&&!f.near&&!safe){f.near=1;stat.close++;pop(me.x,me.y-30,'Close! +'+earn(1));tone(900,.08,1300,'sine',.06)}
     f.d=d;
   }
-  for(const q of waves){q.r+=q.v*dt;let n=0;for(const f of foes)if(!f.dead&&Math.hypot(f.x-q.x,f.y-q.y)<q.r){f.dead=true;if(n++<12)burst(f.x,f.y,INK,4,120)}bombs=bombs.filter(b=>Math.hypot(b.x-q.x,b.y-q.y)>q.r)}waves=waves.filter(q=>q.r<q.max);
+  for(const q of waves){q.r+=q.v*dt;if(q.soft)continue;let n=0;for(const f of foes)if(!f.dead&&Math.hypot(f.x-q.x,f.y-q.y)<q.r){f.dead=true;if(n++<12)burst(f.x,f.y,INK,4,120)}bombs=bombs.filter(b=>Math.hypot(b.x-q.x,b.y-q.y)>q.r)}waves=waves.filter(q=>q.r<q.max);
   foes=foes.filter(f=>!f.dead);
   if(chain&&t-chainAt>2.2)chain=0;
   if(coach===1&&t>4.5){coach=2;say('White hurts. Your shield takes one hit',3)}
   else if(coach===2&&t>8&&charge>2){coach=0;say(`${NEED-charge} more dots to blast everything!`,3)}
   for(const q of gems){
-    q.age+=dt;const d=Math.hypot(q.x-me.x,q.y-me.y);if(d<60){q.x+=(me.x-q.x)*dt*7;q.y+=(me.y-q.y)*dt*7}
-    if(d<ME+9){q.age=99;chain++;chainAt=t;charge++;stat.dots++;const n=chain>=5?2:1;extra+=n;pop(q.x,q.y-16,(chain>=5?'Combo! ':'')+'+'+n,colOf(code));burst(q.x,q.y,colOf(code),6,110);tone(440*Math.pow(1.122,Math.min(12,chain)),.1);if(charge>=NEED)blast()}
+    q.age+=dt;const d=Math.hypot(q.x-me.x,q.y-me.y);if(d<(powers.magnet>0?190:60)){q.x+=(me.x-q.x)*dt*7;q.y+=(me.y-q.y)*dt*7}
+    if(d<ME+9){q.age=99;chain++;chainAt=t;charge++;stat.dots++;const n=earn(chain>=5?2:1);pop(q.x,q.y-16,(chain>=5?'Combo! ':'')+'+'+n,colOf(code));burst(q.x,q.y,colOf(code),6,110);tone(440*Math.pow(1.122,Math.min(12,chain)),.1);if(charge>=NEED)blast()}
   }
   gems=gems.filter(q=>q.age<7);
   for(const f of flying){f.a+=dt/.5;if(f.a>=1)f.land()}flying=flying.filter(f=>f.a<1);
   stat.score=score();const q=goal(level);
   if(!done&&stat[q.key]>=q.n){done=true;level++;store.set('dlg-level',level);say(`Level ${level}!`,2.2);tone(523,.15,784,'triangle');setTimeout(()=>tone(784,.3,1046,'triangle'),140)}
+  live3().forEach(({q,done,best},i)=>{if(!done&&best>=q.n){justDone.add(dayInfo().day+i);say('Challenge done: '+R.dailyText(q),2.6);tone(660,.15,880,'triangle');setTimeout(()=>tone(990,.3,1320,'triangle'),130)}});
   const s=score();
   for(const q of targets)if(!q.done&&s>q.s){q.done=true;say(`You beat ${nameOf(q.c)}'s best!`);tone(600,.2,1200)}
   for(const r of rivals.values())if(r.alive&&s>r.s&&t>3){if(!passed.has(r.k)){passed.add(r.k);say('You passed '+nameOf(r.c))}}else passed.delete(r.k);
@@ -266,6 +363,22 @@ function step(dt){
 function disc(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,Math.max(0,r),0,7);g.fill()}
 function arc(x,y,r,w,col,k=1){g.lineWidth=w;g.strokeStyle=col;g.beginPath();g.arc(x,y,Math.max(0,r),-Math.PI/2,-Math.PI/2+Math.PI*2*clamp(k,0,1));g.stroke()}
 const label=(w,z)=>g.font=`${w} ${z}px Rubik,system-ui,sans-serif`;
+function heart(x,y,z,col){g.fillStyle=col;g.beginPath();g.moveTo(x,y+z);g.bezierCurveTo(x-z*2,y-z*.4,x-z*.9,y-z*1.5,x,y-z*.5);g.bezierCurveTo(x+z*.9,y-z*1.5,x+z*2,y-z*.4,x,y+z);g.fill()}
+// Power-ups are the only square things in the game. left is the share of time that remains.
+function badge(x,y,z,k,left){
+  if(z<1)return;const col=PCOL[k],dark='#26282c';g.save();g.translate(x,y);g.fillStyle=col;g.beginPath();g.roundRect(-z,-z,z*2,z*2,z*.45);g.fill();
+  if(left<1){g.save();g.beginPath();g.roundRect(-z,-z,z*2,z*2,z*.45);g.clip();g.fillStyle='#26282cb0';g.fillRect(-z,-z,z*2,z*2*(1-left));g.restore()}
+  g.fillStyle=g.strokeStyle=dark;g.lineWidth=z*.2;g.lineCap=g.lineJoin='round';
+  if(k==='slow'){g.beginPath();g.arc(0,0,z*.55,0,7);g.moveTo(0,-z*.3);g.lineTo(0,0);g.lineTo(z*.24,z*.1);g.stroke()}
+  else if(k==='magnet'){g.lineWidth=z*.32;g.lineCap='butt';g.beginPath();g.moveTo(-z*.4,-z*.55);g.lineTo(-z*.4,z*.05);g.arc(0,z*.05,z*.4,Math.PI,0,true);g.lineTo(z*.4,-z*.55);g.stroke()}
+  else if(k==='double'){g.textAlign='center';g.textBaseline='middle';label(700,z*1.05);g.fillText('2×',0,z*.06)}
+  g.restore();if(k==='life')heart(x,y+z*.12,z*.5,dark);
+}
+// Top right: three rings for the daily challenges, then the power-ups that are running.
+function hud(){
+  live3().forEach(({q,done,best},i)=>{const x=W-22-(2-i)*22,y=28;arc(x,y,7,3,'#ffffff24');if(done)disc(x,y,8.5,colOf(code));else if(best)arc(x,y,7,3,colOf(code),best/q.n)});
+  let y=64;for(const k of['slow','magnet','double','life'])if(powers[k]){const secs=R.POWERS[k].secs,left=secs?powers[k]/secs:1;badge(W-28,y,14,k,left);if(secs){g.fillStyle=PCOL[k];g.textAlign='right';label(700,14);g.fillText(Math.ceil(powers[k])+'s',W-50,y+1);g.textAlign='center'}y+=38}
+}
 function draw(){
   const play=mode==='play',col=colOf(code),dim=play&&dark>0;
   document.body.classList.toggle('dark',dim);
@@ -273,23 +386,30 @@ function draw(){
   if(shake&&!calm)g.translate(rnd(-1,1)*shake*18,rnd(-1,1)*shake*18);
   const seen=(x,y)=>dim?clamp(1.5-Math.hypot(x-me.x,y-me.y)/90,0,1):1;
   if(mode!=='over')for(const r of rivals.values()){if(!r.alive)continue;const x=X(r.x)+(r.hurt>0?Math.sin(clock*45)*5:0),y=Y(r.y);g.globalAlpha=.55;arc(x,y,11,4,colOf(r.c));g.fillStyle=INK;label(500,13);g.fillText(nameOf(r.c),clamp(x,70,W-70),y+26)}
+  if(play)for(const q of ghosts){if(q.over)continue;const x=X(q.x),y=Y(q.y);
+    g.globalAlpha=.22;g.lineWidth=2;g.strokeStyle=INK;g.beginPath();q.tail.forEach(([a,b],i)=>g[i?'lineTo':'moveTo'](X(a),Y(b)));g.stroke();
+    g.globalAlpha=.5;g.setLineDash([4,5]);g.lineWidth=2;g.strokeStyle=INK;g.beginPath();g.arc(x,y,14,0,7);g.stroke();g.setLineDash([]);
+    g.fillStyle=INK;label(500,12);const lx=clamp(x,80,W-80);g.fillText(nameOf(q.run.c)+' ghost',lx,y+27);g.fillText(`${q.s} pts, ${Math.floor(q.t)}s`,lx,y+42)}
   g.globalAlpha=1;
+  if(powers.magnet>0&&play){g.globalAlpha=.35;for(let i=0;i<3;i++)arc(me.x,me.y,190-((clock*110+i*63)%190),1.5,PCOL.magnet);g.globalAlpha=1}
   for(const q of gems){g.globalAlpha=q.age>5?.35+.65*Math.abs(Math.sin(q.age*9)):1;disc(q.x,q.y,7*Math.min(1,q.age*6),col)}
   for(const b of bombs){g.globalAlpha=seen(b.x,b.y);arc(b.x,b.y,26,2,'#ffffff40');arc(b.x,b.y,26*(1-b.left/1.1),3,INK)}
   for(const f of foes){
-    g.globalAlpha=seen(f.x,f.y);
+    g.globalAlpha=seen(f.x,f.y);const INK=play&&powers.slow>0?'#b9d4ff':'#e8e6e1';
     if(f.hunt){g.save();g.translate(f.x,f.y);g.rotate(Math.atan2(f.vy,f.vx));g.fillStyle=INK;g.beginPath();g.moveTo(14,0);g.lineTo(-10,-10);g.lineTo(-5,0);g.lineTo(-10,10);g.fill();g.restore()}
     else disc(f.x,f.y,f.r,INK);
   }
   g.globalAlpha=1;
-  for(const q of waves)if(q.r>0){g.globalAlpha=clamp(1.1-q.r/q.max,0,1);arc(q.x,q.y,q.r,8,col)}
+  if(orb&&play){const y=orb.y+Math.sin(clock*4)*3,z=19*Math.min(1,orb.age*5);g.globalAlpha=orb.age>R.POWER_STAY-2?.4+.6*Math.abs(Math.sin(orb.age*8)):1;badge(orb.x,y,z,orb.k,1);g.globalAlpha=1}
+  for(const q of waves)if(q.r>0){g.globalAlpha=clamp(1.1-q.r/q.max,0,1);arc(q.x,q.y,q.r,q.soft?3:8,q.col||col)}
   for(const b of bits){g.globalAlpha=1-b.a;disc(b.x,b.y,3.5*(1-b.a*.6),b.col)}
   g.globalAlpha=1;
   if(play){
-    g.globalAlpha=safe?.45+.55*Math.abs(Math.sin(clock*14)):1;disc(me.x,me.y,ME,col);
+    g.globalAlpha=safe?.45+.55*Math.abs(Math.sin(clock*14)):1;ball(g,me.x,me.y,ME,col,skin,clock);
     if(shield)arc(me.x,me.y,ME+5,2.5,INK);
-    arc(me.x,me.y,ME+12,4,'#ffffff24');arc(me.x,me.y,ME+12,4,col,charge/NEED);g.globalAlpha=1;
-  }else if(mode==='idle'){disc(me.x,me.y,37+Math.sin(clock*2.4)*2,col);g.fillStyle='#111';label(700,16);g.fillText('Hold',me.x,me.y)}
+    arc(me.x,me.y,ME+12,4,'#ffffff24');arc(me.x,me.y,ME+12,4,col,charge/NEED);
+    if(powers.life)heart(me.x+Math.cos(clock*2.2)*31,me.y+Math.sin(clock*2.2)*31,6,PCOL.life);if(powers.double>0){g.fillStyle=PCOL.double;label(700,14);g.fillText('2×',me.x,me.y-ME-24)}g.globalAlpha=1;hud();
+  }else if(mode==='idle'){const side=skin&&skin!==3;ball(g,me.x,me.y-(side?6:0),(side?31:37)+Math.sin(clock*2.4)*2,col,skin,clock);if(side){g.fillStyle=INK;label(700,15);g.fillText('Hold',me.x,me.y+43)}else{g.fillStyle='#111';label(700,16);g.fillText('Hold',me.x,me.y)}}
   for(const f of flying){
     const q=f.to(),at=a=>[f.x+(q.x-f.x)*a,f.y+(q.y-f.y)*a-Math.sin(a*Math.PI)*40],[ax,ay]=at(f.a),[bx,by]=at(Math.max(0,f.a-.05));
     g.save();g.translate(ax,ay);g.rotate(Math.atan2(ay-by,ax-bx));g.fillStyle='#ff5a4f';g.beginPath();g.moveTo(18,0);g.lineTo(-9,-11);g.lineTo(-3,0);g.lineTo(-9,11);g.fill();g.restore();
@@ -298,9 +418,9 @@ function draw(){
   g.restore();g.globalAlpha=1;
   if(play){
     const s=score(),racing=[...rivals.values()].map(q=>({c:q.c,s:q.s,out:!q.alive})).concat({c:code,s,me:true}).sort((a,b)=>b.s-a.s),pos=racing.findIndex(q=>q.me)+1,many=racing.length>1;
-    const rows=many?racing:racing.concat(targets.map(q=>({c:q.c,s:q.s,best:true}))).sort((a,b)=>b.s-a.s);
+    const rows=many?racing:ghosts.length?racing.concat(ghosts.map(q=>({c:q.run.c,s:q.s,ghost:true,out:q.over}))).sort((a,b)=>b.s-a.s):racing.concat(targets.map(q=>({c:q.c,s:q.s,best:true}))).sort((a,b)=>b.s-a.s);
     const key=rows.map(q=>q.c+':'+q.s+(q.out?'x':'')).join();
-    if(key!==shown){shown=key;$('score').textContent=num(s);$('boardhead').textContent=many?`${ord(pos)} of ${racing.length}`:rows.length>1?'To beat':'';
+    if(key!==shown){shown=key;$('score').textContent=num(s);$('boardhead').textContent=many?`${ord(pos)} of ${racing.length}`:ghosts.length?'Racing ghosts':rows.length>1?'To beat':'';
       const five=rows.slice(0,5);if(many&&pos>5)five[4]=rows[pos-1];fill($('board'),rows.length>1?five:[])}
     if(clock>msgUntil)$('msg').textContent='';
   }
@@ -316,6 +436,7 @@ $('again').addEventListener('pointerdown',e=>{if(e.button)return;e.preventDefaul
 $('again').addEventListener('click',()=>{if(mode==='over')reset()});
 for(const el of[c,$('again')]){el.addEventListener('contextmenu',e=>e.preventDefault());el.addEventListener('touchstart',e=>e.preventDefault(),{passive:false})}
 addEventListener('keydown',e=>{
+  if(!$('daily').hidden){if(e.code==='Escape')closeDaily();return}
   if(e.target.tagName==='BUTTON')return;
   if(e.code==='Space'){e.preventDefault();if(!e.repeat&&(mode==='idle'||(mode==='over'&&!$('end').hidden)))start(true)}
   if(e.code.startsWith('Arrow')){e.preventDefault();held[e.code]=1}});
@@ -323,8 +444,10 @@ addEventListener('keyup',e=>{held[e.code]=0;if(e.code==='Space'&&keys)finish('le
 addEventListener('blur',()=>finish('let'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)finish('let');else poll()});
 addEventListener('resize',size);
+$('dailybtn').onclick=$('dailyline').onclick=openDaily;$('close').onclick=closeDaily;
 $('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
 size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);
+if(played)loadDaily().then(skinOk);
 {let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}
 // Bots load pages but do not touch them, so a visit counts at the first real touch, mouse move or key.
 let from=null;const kinds=['pointerdown','pointermove','keydown'],seen=e=>{if(!e.isTrusted||navigator.webdriver)return;
