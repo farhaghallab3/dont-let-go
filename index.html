@@ -324,7 +324,9 @@ addEventListener('blur',()=>finish('let'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)finish('let');else poll()});
 addEventListener('resize',size);
 $('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
-size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);requestAnimationFrame(loop);
+size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);
+{let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}if(ref!==location.hostname)api({act:'visit',pid,ref})}
+requestAnimationFrame(loop);
 /*test*/
 }
 </script>
