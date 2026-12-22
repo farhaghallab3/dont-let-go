@@ -84,7 +84,7 @@ Never commit `.env.local`. It is already in `.gitignore`.
 
 - No accounts, no chat and no typed text. Names are picked from a fixed word list.
 - A random ID, your name, your level and your best score are kept in your browser, so you stay the same player when you come back.
-- Visits are counted by day, country and type of referring site. Only totals are kept.
+- Visits are counted by day, country and type of referring site. Only totals are kept. A visit counts after the first touch, mouse move or key press, which leaves out most bots.
 - IP addresses are not stored. A hash of the address is kept for one minute, to limit how many rounds one network can start.
 
 ## Known limits
