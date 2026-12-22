@@ -38,6 +38,11 @@ li.me{font-weight:700}
 li.out{opacity:.4;text-decoration:line-through}
 #who{position:fixed;inset:auto 0 calc(44% + 64px);text-align:center;padding:0 20px;pointer-events:none}
 #name{font-size:32px;font-weight:700;line-height:1.1;text-wrap:balance}
+#aim{margin-top:6px;font-size:16px;color:var(--soft);text-wrap:balance}
+#how{position:fixed;top:calc(56% + 62px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);margin:0;padding:0;list-style:none;pointer-events:none;font-size:16px}
+#how li{gap:12px;padding:4px 0}
+#how i{width:18px;height:18px}
+#how .white{background:var(--ink)}#how .mine{background:var(--me)}#how .hold{border:3px solid var(--me)}
 #msg{position:fixed;inset:auto 0 32px;margin:auto;padding:0 24px;max-width:460px;text-align:center;font-size:17px;pointer-events:none;text-wrap:balance}
 #foot{white-space:pre-line;position:fixed;inset:auto 0 32px;padding:0 20px;text-align:center;color:var(--soft);pointer-events:none}
 #end{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg);overflow:auto}
@@ -58,7 +63,8 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 <div id="score" aria-hidden="true"></div>
 <canvas id="c" tabindex="0" role="application" aria-label="Hold and drag to move. Dodge white shapes, collect coloured dots. On a keyboard, hold Space and steer with the arrow keys."></canvas>
 <header><h1>Don't let go</h1><p id="boardhead"></p><ol id="board"></ol></header>
-<div id="who"><div id="name"></div></div>
+<div id="who"><div id="name"></div><p id="aim"></p></div>
+<ul id="how"><li><i class="white"></i>Dodge anything white</li><li><i class="mine"></i>Collect 8 of these to blast rivals</li><li><i class="hold"></i>Lift your finger and you're out</li></ul>
 <div id="msg" aria-live="polite"></div>
 <p id="foot"></p>
 <div id="end" hidden role="dialog" aria-labelledby="res"><section id="card" tabindex="-1">
@@ -85,7 +91,7 @@ let code=parseInt(store.get('dlg-name'));if(!(code>=0&&code<1600)){code=Math.flo
 let mine=store.get('dlg-who'),level=Math.max(1,parseInt(store.get('dlg-level'))||1),played=parseInt(store.get('dlg-played'))||0;
 let W,H,mode='idle',t=0,clock=0,last=0,msgUntil=0,shown='';
 let me={x:0,y:0},ptr=null,finger=null,keys=false,held={};
-let foes=[],gems=[],bits=[],texts=[],bombs=[],waves=[],flying=[],shake=0,freeze=0,safe=0,shield=true,charge=0,chain=0,chainAt=0,nextFoe=0,nextEvent=0,wave=0,dark=0,rush=0,extra=0,stat={},done=false;
+let foes=[],gems=[],bits=[],texts=[],bombs=[],waves=[],flying=[],shake=0,freeze=0,safe=0,shield=true,charge=0,chain=0,chainAt=0,nextFoe=0,nextEvent=0,wave=0,dark=0,rush=0,extra=0,coach=0,stat={},done=false;
 let rivals=new Map(),targets=[],passed=new Set(),lastHit=null,world=null,offline=false,round=null,joined=null,sending=null,beatAt=0,busy=false,shot=null;
 // The server allows at most this much for the time played.
 const score=()=>Math.min(Math.floor(t)+extra,Math.floor(t*4+10));
@@ -135,6 +141,8 @@ async function poll(){
 function idleText(){
   const n=world?world.live.length:0;
   $('foot').textContent=goalText()+(offline?'\nOffline, practice only':n?`\n${n} playing now`:'');
+  const lead=world?.top[0];
+  $('aim').textContent=!lead?'Survive and set the score to beat':lead.k===mine&&lead.c===code?`You lead today with ${num(lead.s)}. Defend it!`:`Beat ${nameOf(lead.c)}'s ${num(lead.s)} to lead today`;
   $('boardhead').textContent=world?.top.length?'Best today':'';
   fill($('board'),(world?.top||[]).slice(0,3).map(p=>({c:p.c,s:p.s,me:p.k===mine&&p.c===code})));
 }
@@ -181,10 +189,10 @@ function blast(){
 function start(k){
   mode='play';t=extra=wave=charge=chain=chainAt=dark=rush=shake=freeze=0;shield=true;safe=1;done=false;lastHit=shot=null;busy=false;
   foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];stat={dots:0,close:0,blast:0,wave:1,score:0};nextFoe=.6;nextEvent=5;keys=k;passed=new Set();
-  me={x:W/2,y:H*.56};round=uuid();beatAt=1.2;$('who').hidden=true;$('end').hidden=true;$('foot').textContent='';$('msg').textContent='';
+  me={x:W/2,y:H*.56};round=uuid();beatAt=1.2;$('who').hidden=$('how').hidden=true;$('end').hidden=true;$('foot').textContent='';$('msg').textContent='';
   for(const r of[...rivals.values()])if(!r.alive)rivals.delete(r.k);
   targets=(world?.top||[]).filter(q=>q.k!==mine&&q.c!==code).slice(0,2);
-  say(played<3?'Drag to move. White hurts. Collect your colour.':goalText(),3.5);played++;store.set('dlg-played',played);tone(440,.12,660);
+  coach=played<3?1:0;say(coach?'Drag to collect the dots in your colour':goalText(),4);played++;store.set('dlg-played',played);tone(440,.12,660);
   joined=api(packet('start')).then(r=>{if(r){mine=r.who;store.set('dlg-who',mine);if(mode==='play')sync(r.live)}return r});
 }
 function finish(why){
@@ -204,7 +212,7 @@ function finish(why){
     $('rank').textContent=`${nameOf(code)}, score ${s}. You are ${ord(w.rank)} today.`;fill($('top'),w.top.map(q=>({c:q.c,s:q.s,me:q.k===mine&&q.c===code})));$('topbox').hidden=!w.top.length;
   });
 }
-function reset(){mode='idle';rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=false;$('score').textContent='';shown='';idleText();poll();c.focus({preventScroll:true})}
+function reset(){mode='idle';rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';shown='';idleText();poll();c.focus({preventScroll:true})}
 
 function step(dt){
   clock+=dt;shake=Math.max(0,shake-dt);
@@ -241,6 +249,8 @@ function step(dt){
   for(const q of waves){q.r+=q.v*dt;let n=0;for(const f of foes)if(!f.dead&&Math.hypot(f.x-q.x,f.y-q.y)<q.r){f.dead=true;if(n++<12)burst(f.x,f.y,INK,4,120)}bombs=bombs.filter(b=>Math.hypot(b.x-q.x,b.y-q.y)>q.r)}waves=waves.filter(q=>q.r<q.max);
   foes=foes.filter(f=>!f.dead);
   if(chain&&t-chainAt>2.2)chain=0;
+  if(coach===1&&t>4.5){coach=2;say('White hurts. Your shield takes one hit',3)}
+  else if(coach===2&&t>8&&charge>2){coach=0;say(`${NEED-charge} more dots to blast everything!`,3)}
   for(const q of gems){
     q.age+=dt;const d=Math.hypot(q.x-me.x,q.y-me.y);if(d<60){q.x+=(me.x-q.x)*dt*7;q.y+=(me.y-q.y)*dt*7}
     if(d<ME+9){q.age=99;chain++;chainAt=t;charge++;stat.dots++;const n=chain>=5?2:1;extra+=n;pop(q.x,q.y-16,(chain>=5?'Combo! ':'')+'+'+n,colOf(code));burst(q.x,q.y,colOf(code),6,110);tone(440*Math.pow(1.122,Math.min(12,chain)),.1);if(charge>=NEED)blast()}
