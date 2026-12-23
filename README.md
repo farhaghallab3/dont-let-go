@@ -86,7 +86,7 @@ A player who stops sending updates disappears after 5 seconds. The daily board r
 | Key | Holds |
 | --- | --- |
 | `arena` | Live players only |
-| `round:<id>` | Start time and accepted power-ups of a running round, 30 minutes |
+| `round:<id>` | Start time and accepted power-ups of a running round, then an "ended" mark. Kept for a day so an ID cannot be used twice |
 | `hits:<id>` | Attacks waiting for a player, 6 seconds |
 | `day:<date>`, `recent`, `total` | Daily board, last rounds, round count |
 | `ghosts`, `ghosts:at` | Recordings and their dates, 60 days |
@@ -96,7 +96,8 @@ A player who stops sending updates disappears after 5 seconds. The daily board r
 
 ### What the server checks
 
-- A player appears in the arena only after starting a round.
+- A player appears in the arena only while their round is running. Starting, updating and ending a round are Lua scripts, so a late update cannot bring back a player who has left.
+- A round expires 30 minutes after its start or its last power-up.
 - A score is capped by the time really played. Only a Double Score the server accepted raises the cap.
 - Power-ups that come too early or too close together are refused.
 - The server works out challenge results and gives the stars itself. The page never asks for a reward.

@@ -14,7 +14,8 @@ const NAMES = 1600;    // 40 x 40 words in index.html
 const LIMIT = 60;      // starts per minute from one network
 const GHOSTS = 16;     // recorded runs kept, one per player
 const MAX_BODY = 8000; // characters
-const ROUND = 1800;    // seconds a round may last
+const ROUND = 1800;    // seconds a round may last after its start or its last power-up
+const USED = 86400;    // seconds a round ID stays used, so it can never start twice
 
 const env = () => ({
   url: process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL,
@@ -143,8 +144,55 @@ async function tooMany(name, request) {
   const [, hits] = await redis([['SET', key, 0, 'EX', 60, 'NX'], ['INCR', key]]);
   return hits > LIMIT;
 }
-// What the server remembers about a round: t start, and the power-ups it accepted.
-const openRound = text => { if (!text) return null; const v = JSON.parse(text); return typeof v === 'number' ? { t: v } : v; };
+// Rounds. `round:<key>` holds the start time and the accepted power-ups while a round runs, then ENDED.
+// Each script runs in Redis as one step, so nothing can happen between its check and its writes.
+const ENDED = 'ended';
+// Returns null unless the round is running.
+function openRound(text, now) {
+  if (!text || text === ENDED) return null;
+  const v = JSON.parse(text), rec = typeof v === 'number' ? { t: v } : v;
+  return now - (rec.last || rec.t) < ROUND * 1000 ? rec : null;
+}
+// KEYS round, arena, total. ARGV round record, seconds to keep it, player key, player state.
+const JOIN = `
+if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) == false then
+  return 0
+end
+redis.call('HSET', KEYS[2], ARGV[3], ARGV[4])
+redis.call('INCR', KEYS[3])
+return 1`;
+// Writes only if the round record is still the one that was checked. A stop always changes it.
+// KEYS round, arena, own hits, rival hits. ARGV checked record, player key, player state, new record or '', seconds to keep it, rival key or '', attack.
+const BEAT = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+  return {0, {}}
+end
+redis.call('HSET', KEYS[2], ARGV[2], ARGV[3])
+if ARGV[4] ~= '' then
+  redis.call('SET', KEYS[1], ARGV[4], 'EX', ARGV[5])
+end
+if ARGV[6] ~= '' and redis.call('HEXISTS', KEYS[2], ARGV[6]) == 1 then
+  redis.call('RPUSH', KEYS[4], ARGV[7])
+  redis.call('EXPIRE', KEYS[4], 6)
+end
+local hits = redis.call('LRANGE', KEYS[3], 0, 4)
+redis.call('LTRIM', KEYS[3], 5, -1)
+return {1, hits}`;
+// Hands the round record to one caller only. A stop that arrives before its start also closes the ID, for a minute.
+// KEYS round, arena. ARGV ended mark, seconds to keep it, player key.
+const STOP = `
+local record = redis.call('GET', KEYS[1])
+if record == ARGV[1] then
+  return false
+end
+redis.call('HDEL', KEYS[2], ARGV[3])
+if record == false then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', 60)
+  return false
+end
+redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+return record`;
+const lua = (script, keys, args) => ['EVAL', script, keys.length, ...keys, ...args];
 
 async function guard(run) {
   if (!env().url || !env().token) return json({ error: 'database not connected' }, 503);
@@ -167,39 +215,38 @@ export const POST = request => guard(async () => {
   if (!b || !uuid.test(b.id) || !uuid.test(b.pid) || !Number.isInteger(b.c) || b.c < 0 || b.c >= NAMES
     || !unit(b.x) || !unit(b.y) || !Number.isInteger(b.s) || b.s < 0) return json({ error: 'bad request' }, 400);
   const now = Date.now(), key = hash(b.id), who = hash(b.pid), round = 'round:' + key;
-  const state = (s, t0) => ['HSET', 'arena', key, JSON.stringify({ c: b.c, x: b.x, y: b.y, s, at: now, t: t0 })];
+  const state = s => JSON.stringify({ c: b.c, x: b.x, y: b.y, s, at: now });
 
   if (b.act === 'start') {
     if (await tooMany('rate:', request)) return json({ error: 'too many' }, 429);
-    const [fresh, flat] = await redis([['SET', round, JSON.stringify({ t: now }), 'EX', ROUND, 'NX'], ['HGETALL', 'arena']]);
+    const [fresh, flat] = await redis([lua(JOIN, [round, 'arena', 'total'], [JSON.stringify({ t: now }), USED, key, state(0)]), ['HGETALL', 'arena']]);
     if (!fresh) return json({ error: 'bad request' }, 400);
     const { live, old } = arena(flat, key);
-    await redis([state(0, now), ['INCR', 'total'], ...(old.length ? [['HDEL', 'arena', ...old]] : [])]);
+    if (old.length) await redis([['HDEL', 'arena', ...old]]);
     return json({ live, who });
   }
 
   if (b.act === 'beat') {
-    const [flat, hits] = await redis([['HGETALL', 'arena'], ['LPOP', 'hits:' + key, 5]]);
-    const { live, own } = arena(flat, key), h = b.hit;
-    let rec = null;
-    // Only a round that was really started may appear in the arena.
-    if (!own || !own.t || now - own.t > ROUND * 1000 || b.up) {
-      const [text] = await redis([['GET', round]]);
-      rec = openRound(text);
-      if (!rec) return json({ error: 'no round' }, 410);
+    // The record can also change because another beat of the same round took a power-up. Then read it again.
+    for (let i = 0; i < 3; i++) {
+      const [flat, text] = await redis([['HGETALL', 'arena'], ['GET', round]]);
+      const { live, own } = arena(flat, key), rec = openRound(text, now), h = b.hit;
+      if (!rec) {
+        if (own) await redis([['HDEL', 'arena', key]]);
+        return json({ error: 'no round' }, 410);
+      }
+      const secs = (now - rec.t) / 1000, next = b.up && allowPower(rec, b.up, now);
+      const to = h && [0, 1, 2].includes(h.k) && live.some(p => p.k === h.to) ? h.to : '';
+      const [[done, hits]] = await redis([lua(BEAT, [round, 'arena', 'hits:' + key, 'hits:' + to],
+        [text, key, state(Math.min(b.s, scoreCap(secs, Math.ceil(secs / 11)))), next ? JSON.stringify(next) : '', USED, to, JSON.stringify({ k: h?.k, c: b.c, from: key })])]);
+      if (done) return json({ live, hits: hits.map(x => JSON.parse(x)) });
     }
-    const t0 = rec ? rec.t : own.t, cap = scoreCap((now - t0) / 1000, Math.ceil((now - t0) / 11000));
-    const write = [state(Math.min(b.s, cap), t0)], next = b.up && allowPower(rec, b.up, now);
-    if (next) write.push(['SET', round, JSON.stringify(next), 'EX', ROUND]);
-    if (h && [0, 1, 2].includes(h.k) && live.some(p => p.k === h.to))
-      write.push(['RPUSH', 'hits:' + h.to, JSON.stringify({ k: h.k, c: b.c, from: key })], ['EXPIRE', 'hits:' + h.to, 6]);
-    await redis(write);
-    return json({ live, hits: (hits || []).map(x => JSON.parse(x)) });
+    return json({ error: 'busy' }, 409);
   }
 
   if (b.act === 'stop') {
-    const [text] = await redis([['GETDEL', round], ['HDEL', 'arena', key]]);
-    let rec = openRound(text);
+    const [text] = await redis([lua(STOP, [round, 'arena'], [ENDED, USED, key])]);
+    let rec = openRound(text, now);
     if (!rec) return json({ error: 'bad request' }, 400);
     if (b.up) rec = allowPower(rec, b.up, now) || rec;
     // A score cannot be higher than the time really played allows.

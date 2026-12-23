@@ -44,6 +44,83 @@ test('arena: nobody appears without starting a round', async () => {
   await send(p(1, { act: 'start' })); wait(2); await send(p(1, { act: 'stop', s: 2 }));
   assert.equal((await send(p(1, { act: 'beat', s: 5 }))).status, 410, 'nor after it ended');
 });
+// Runs `act` once, right after the server's nth database call for a request has answered.
+function between(act, nth = 1) {
+  const plain = globalThis.fetch; let calls = 0;
+  globalThis.fetch = async (u, o) => {
+    const res = await plain(u, o);
+    if (++calls === nth) { globalThis.fetch = plain; await act(); }
+    return res;
+  };
+}
+const boardRows = () => Object.values(db.seen('day:' + dayOf(db.clock.ms)) || {}).length;
+
+test('race: a stop that lands inside a beat keeps the player out of the arena', async () => {
+  fresh(); await send(p(1, { act: 'start' })); await send(p(2, { act: 'start' })); wait(3);
+  let stopped; between(async () => { stopped = await send(p(1, { act: 'stop', s: 8 })); });
+  const late = await send(p(1, { act: 'beat', s: 9 }));
+  assert.equal(stopped.status, 200); assert.equal(late.status, 410);
+  assert.deepEqual((await read()).live.map(q => q.c), [2]);
+  assert.equal((await send(p(1, { act: 'beat', s: 9 }))).status, 410, 'later beats fail too');
+  assert.deepEqual((await send(p(2, { act: 'beat', s: 5 }))).live, []);
+});
+test('race: wherever a stop lands in a power-up beat, the round stays over and is paid once', async () => {
+  for (const nth of [1, 2, 3]) {
+    fresh(); await send(p(1, { act: 'start' })); wait(200);
+    let stopped = null; const stop = async () => { stopped = await send(p(1, { act: 'stop', s: 100, st: everything })); };
+    between(stop, nth); const late = await send(p(1, { act: 'beat', s: 100, up: 'double' })); if (!stopped) await stop();
+    assert.equal(late.status, nth === 1 ? 410 : 200);
+    assert.equal(stopped.status, 200); assert.equal(stopped.mine.stars, 3);
+    assert.equal((await read()).live.length, 0, 'call ' + nth);
+    assert.equal((await send(p(1, { act: 'beat', s: 100 }))).status, 410);
+    assert.equal((await send(p(1, { act: 'stop', s: 999, st: everything }))).status, 400);
+    assert.equal(Object.values(db.seen('stars'))[0], '3'); assert.equal(db.seen('recent').length, 1);
+  }
+});
+test('race: an attack in the late beat is not delivered', async () => {
+  fresh(); await send(p(1, { act: 'start' })); await send(p(2, { act: 'start' })); wait(2);
+  const to = (await send(p(1, { act: 'beat' }))).live[0].k;
+  between(() => send(p(1, { act: 'stop', s: 1 })));
+  await send(p(1, { act: 'beat', s: 1, hit: { to, k: 1 } }));
+  assert.deepEqual((await send(p(2, { act: 'beat' }))).hits, []);
+});
+test('race: two stops at once count one round', async () => {
+  fresh(); await send(p(1, { act: 'start' })); wait(10);
+  const both = await Promise.all([send(p(1, { act: 'stop', s: 8 })), send(p(1, { act: 'stop', s: 8 }))]);
+  assert.deepEqual(both.map(q => q.status).sort(), [200, 400]); assert.equal(db.seen('recent').length, 1);
+});
+test('race: a stop that lands inside a start leaves nobody behind', async () => {
+  fresh(); between(() => send(p(1, { act: 'stop' }))); await send(p(1, { act: 'start' }));
+  assert.equal((await read()).live.length, 0);
+});
+test('race: a stop that overtakes its own start wins', async () => {
+  fresh(); assert.equal((await send(p(1, { act: 'stop' }))).status, 400);
+  assert.equal((await send(p(1, { act: 'start' }))).status, 400); assert.equal((await read()).live.length, 0);
+});
+test('race: two beats at once keep both the pickup and the player', async () => {
+  fresh(); await send(p(1, { act: 'start' })); wait(10);
+  between(() => send(p(1, { act: 'beat', s: 5, up: 'double' })));
+  assert.equal((await send(p(1, { act: 'beat', s: 6 }))).status, 200);
+  assert.equal((await send(p(1, { act: 'stop', s: 9999 }))).top[0].s, 83);
+});
+test('rounds: a stopped id cannot be started again', async () => {
+  fresh(); await send(p(1, { act: 'start' })); wait(5); await send(p(1, { act: 'stop', s: 4 }));
+  for (const gap of [0, 60, 3600]) { wait(gap); assert.equal((await send(p(1, { act: 'start' }))).status, 400); }
+  assert.equal((await read()).live.length, 0);
+});
+test('rounds: an expired round cannot beat, score or restart', async () => {
+  fresh(); await send(p(1, { act: 'start' })); wait(1801);
+  assert.equal((await send(p(1, { act: 'beat', s: 5 }))).status, 410);
+  assert.equal((await send(p(1, { act: 'start' }))).status, 400);
+  assert.equal((await send(p(1, { act: 'stop', s: 5 }))).status, 400);
+  assert.equal((await read()).live.length, 0); assert.equal(boardRows(), 0);
+});
+test('rounds: a player kept alive only by beats still expires', async () => {
+  fresh(); await send(p(1, { act: 'start' })); let last;
+  for (let i = 0; i < 460; i++) { wait(4); last = await send(p(1, { act: 'beat', s: 1 })); if (last.status !== 200) break; }
+  assert.equal(last.status, 410); assert.equal((await read()).live.length, 0);
+});
+
 test('ghosts: a run is saved, listed, and never counts as live', async () => {
   fresh(); await send(p(1, { act: 'start' })); wait(30);
   await send(p(1, { act: 'stop', s: 60, ...path(30) }));
