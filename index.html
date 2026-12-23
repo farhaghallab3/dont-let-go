@@ -74,10 +74,15 @@ li.ghost{color:var(--soft)}
 #how .white{background:var(--ink);border:2px solid var(--danger);border-radius:4px;transform:rotate(45deg);width:15px;height:15px}#how .mine{background:var(--me);border-radius:3px;transform:rotate(45deg);width:15px;height:15px}#how .hold{border:3px solid var(--me);border-radius:50%}
 #msg{position:fixed;inset:auto 0 max(46px,calc(env(safe-area-inset-bottom,0px) + 28px));margin:auto;padding:0 24px;max-width:460px;text-align:center;font-size:17px;pointer-events:none;text-wrap:balance}
 #foot{white-space:pre-line;position:fixed;inset:auto 0 max(46px,calc(env(safe-area-inset-bottom,0px) + 28px));padding:0 20px;text-align:center;color:var(--soft);pointer-events:none}
-#end{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:var(--bg);overflow:auto}
+#end{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#1e2230f2;overflow:auto}
 [hidden]{display:none!important}
-#card{width:min(340px,100%);outline:0}
-h2{font-size:68px;font-weight:700;line-height:.95;letter-spacing:-.03em;margin-bottom:18px;color:var(--me)}
+#card{width:min(360px,100%);outline:0;background:var(--surface);border:1px solid #ffffff1a;border-radius:24px;padding:26px 22px 22px}
+h2{font-size:64px;font-weight:700;line-height:.95;letter-spacing:-.03em;margin:0 0 10px;color:var(--me);font-variant-numeric:tabular-nums}
+#pb{display:inline-block;margin:0 0 12px;padding:3px 10px;border-radius:999px;background:#ffd16626;color:var(--gold);font-size:13px;font-weight:700;letter-spacing:.02em}
+#runstats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0 14px}
+#runstats div{background:#1e2230a8;border:1px solid #ffffff12;border-radius:14px;padding:10px 6px;text-align:center}
+#runstats b{display:block;font-size:20px;line-height:1.1;color:var(--ink);font-variant-numeric:tabular-nums}
+#runstats span{display:block;font-size:12px;color:var(--soft);margin-top:2px}
 #card p{font-size:17px}
 #quest{font-weight:700;margin-top:10px!important}
 #topbox{margin-top:24px;border-top:1px solid #ffffff2e;padding-top:12px}
@@ -105,7 +110,7 @@ button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
 <nav><button id="close">Done</button></nav>
 </section></div>
 <div id="end" hidden role="dialog" aria-labelledby="res"><section id="card" tabindex="-1">
-<h2 id="res"></h2><p id="story"></p><p id="rank"></p><p id="quest"></p><button id="dailyline" hidden></button>
+<h2 id="res"></h2><span id="pb" hidden>New personal best</span><p id="story"></p><p id="rank"></p><div id="runstats"><div><b id="st-dots">0</b><span>Gems</span></div><div><b id="st-close">0</b><span>Close</span></div><div><b id="st-blast">0</b><span>Blasts</span></div></div><p id="quest"></p><button id="dailyline" hidden></button>
 <div id="topbox" hidden><p>Best today</p><ol id="top"></ol></div>
 <nav><button id="again">Hold to play again</button><button id="copy">Challenge a friend</button></nav>
 </section></div>
@@ -313,7 +318,11 @@ function finish(why){
   p.st={dots:stat.dots,close:stat.close,blast:stat.blast,clean:Math.floor(stat.clean),pure:Math.floor(stat.pure)};
   if(t>=R.RUN_MIN_SECS){p.path=R.packPath(path);p.marks=R.packScores(marks)}
   const best=parseInt(store.get('dlg-best2'))||0,record=s>best;if(record)store.set('dlg-best2',s);
-  $('res').textContent=all.length?(pos===1?'You won':`${ord(pos)} of ${all.length+1}`):num(s);
+  $('pb').hidden=!(record&&s>0);
+  $('st-dots').textContent=stat.dots;$('st-close').textContent=stat.close;$('st-blast').textContent=stat.blast;
+  if(all.length){$('res').textContent=pos===1?'You won':`${ord(pos)} of ${all.length+1}`}
+  else if(calm||s<5){$('res').textContent=num(s)}
+  else{const t0=performance.now(),tick=now=>{if(mode!=='over')return;const p=Math.min(1,(now-t0)/520);$('res').textContent=num(Math.round(s*(1-Math.pow(1-p,3))));if(p<1)requestAnimationFrame(tick)};$('res').textContent='0';requestAnimationFrame(tick)}
   $('story').textContent=[by?`${nameOf(by.c)} knocked you out.`:why==='hit'?'':'You let go.',beaten.length?`You beat ${nameOf(beaten[0].c)}${beaten.length>1?` and ${beaten.length-1} more`:''}.`:!all.length&&ghosts.length?ghosts.map(q=>`${s>q.run.s?'You beat':`${q.run.s-s+1} more to beat`} ${nameOf(q.run.c)}'s ghost`).join('. ')+'.':!all.length&&targets[0]?(s>targets[0].s?`You beat ${nameOf(targets[0].c)}'s best.`:`${targets[0].s-s+1} more to beat ${nameOf(targets[0].c)}.`):'',record&&best?'New personal best!':best?`Your best is ${Math.max(best,s)}.`:''].filter(Boolean).join(' ');
   const q=goal(level);
   $('quest').textContent=done?`Goal done. Next: ${q.text(q.n)}`:`Level ${level}: ${q.text(q.n)} (${Math.min(q.n,stat[q.key])} of ${q.n})`;
@@ -431,11 +440,12 @@ function draw(){
   if(!dim){const gap=44;g.fillStyle='#ffffff0c';for(let gx=22;gx<W;gx+=gap)for(let gy=22;gy<H;gy+=gap)g.fillRect(gx-1,gy-1,2,2)}
   if(shake&&!calm)g.translate(rnd(-1,1)*shake*18,rnd(-1,1)*shake*18);
   const seen=(x,y)=>dim?clamp(1.5-Math.hypot(x-me.x,y-me.y)/90,0,1):1;
-  if(mode!=='over')for(const r of rivals.values()){if(!r.alive)continue;const x=X(r.x)+(r.hurt>0?Math.sin(clock*45)*5:0),y=Y(r.y);g.globalAlpha=.55;arc(x,y,11,4,colOf(r.c));g.fillStyle=INK;label(500,13);g.fillText(nameOf(r.c),clamp(x,70,W-70),y+26)}
+  const pill=(x,y,txt,bg,fg)=>{label(600,11.5);const tw=g.measureText(txt).width+12;g.fillStyle=bg;g.beginPath();g.roundRect(x-tw/2,y-9,tw,18,9);g.fill();g.fillStyle=fg;g.fillText(txt,x,y+.5)};
+  if(mode!=='over')for(const r of rivals.values()){if(!r.alive)continue;const x=X(r.x)+(r.hurt>0?Math.sin(clock*45)*5:0),y=Y(r.y),rc=colOf(r.c);g.globalAlpha=.9;arc(x,y,12,3.5,rc);disc(x,y,5,rc);g.globalAlpha=1;pill(clamp(x,74,W-74),y+26,`${nameOf(r.c)} · ${num(r.s)}`,'#1e2230cc',INK)}
   if(play)for(const q of ghosts){if(q.over)continue;const x=X(q.x),y=Y(q.y);
-    g.globalAlpha=.22;g.lineWidth=2;g.strokeStyle=INK;g.beginPath();q.tail.forEach(([a,b],i)=>g[i?'lineTo':'moveTo'](X(a),Y(b)));g.stroke();
-    g.globalAlpha=.5;g.setLineDash([4,5]);g.lineWidth=2;g.strokeStyle=INK;g.beginPath();g.arc(x,y,14,0,7);g.stroke();g.setLineDash([]);
-    g.fillStyle=INK;label(500,12);const lx=clamp(x,80,W-80);g.fillText(nameOf(q.run.c)+' ghost',lx,y+27);g.fillText(`${q.s} pts, ${Math.floor(q.t)}s`,lx,y+42)}
+    g.globalAlpha=.2;g.lineWidth=2;g.strokeStyle=INK;g.beginPath();q.tail.forEach(([a,b],i)=>g[i?'lineTo':'moveTo'](X(a),Y(b)));g.stroke();
+    g.globalAlpha=.55;g.setLineDash([4,4]);g.lineWidth=2;g.strokeStyle='#9ea4b8';g.beginPath();g.arc(x,y,13,0,7);g.stroke();g.setLineDash([]);g.globalAlpha=.9;
+    pill(clamp(x,80,W-80),y+26,`${nameOf(q.run.c)} (ghost) · ${num(q.s)}`,'#1e2230aa','#c5cad8');g.globalAlpha=1}
   g.globalAlpha=1;
   if(powers.magnet>0&&play){g.globalAlpha=.35;for(let i=0;i<3;i++)arc(me.x,me.y,190-((clock*110+i*63)%190),1.5,PCOL.magnet);g.globalAlpha=1}
   if(play&&trail.length>1){const fever=chain>=5,tc=fever?'#ffd34d':col;g.lineCap='round';g.lineJoin='round';for(let i=1;i<trail.length;i++){const k=i/(trail.length-1);g.strokeStyle=tc;g.globalAlpha=k*k*(fever?.45:.28);g.lineWidth=ME*(.28+1.25*k);g.beginPath();g.moveTo(trail[i-1][0],trail[i-1][1]);g.lineTo(trail[i][0],trail[i][1]);g.stroke()}if(fever){g.globalAlpha=.18;g.lineWidth=ME*2.1;g.beginPath();g.moveTo(trail[0][0],trail[0][1]);for(let i=1;i<trail.length;i++)g.lineTo(trail[i][0],trail[i][1]);g.stroke()}g.lineCap='butt';g.globalAlpha=1}
@@ -459,6 +469,7 @@ function draw(){
   for(const b of bits){g.globalAlpha=1-b.a;disc(b.x,b.y,3.5*(1-b.a*.6),b.col)}
   g.globalAlpha=1;
   if(play){
+    if(flying.some(f=>f.to()===me)){g.globalAlpha=.35+.35*Math.abs(Math.sin(clock*22));arc(me.x,me.y,curR+22,3,DANGER);g.globalAlpha=1}
     const sp=calm?0:Math.min(1,Math.hypot(vx,vy)/520),ang=Math.atan2(vy,vx);
     g.globalAlpha=safe?.45+.55*Math.abs(Math.sin(clock*14)):1;
     g.save();g.translate(me.x,me.y);if(sp>.06){g.rotate(ang);g.scale(1+sp*.22,1-sp*.16);g.rotate(-ang)}
@@ -508,7 +519,21 @@ addEventListener('resize',size);
 $('dailybtn').onclick=$('dailyline').onclick=openDaily;$('close').onclick=closeDaily;
 const syncMute=()=>{const b=$('mutebtn');b.textContent=muted?'×':'♪';b.setAttribute('aria-pressed',muted);b.setAttribute('aria-label',muted?'Unmute sound':'Mute sound')};syncMute();
 $('mutebtn').onclick=()=>{muted=!muted;store.set('dlg-mute',muted?'1':'0');syncMute()};
-$('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${onItch?HOME:location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
+function makeShareCard(s,rankLine){
+  const cv=document.createElement('canvas');cv.width=600;cv.height=315;const q=cv.getContext('2d'),mc=colOf(code);
+  q.fillStyle='#1e2230';q.fillRect(0,0,600,315);q.fillStyle='#ffffff10';for(let x=20;x<600;x+=36)for(let y=20;y<315;y+=36)q.fillRect(x,y,2,2);
+  q.fillStyle='#272c3f';q.beginPath();q.roundRect(26,26,548,263,22);q.fill();q.strokeStyle='#ffffff1c';q.lineWidth=2;q.stroke();
+  q.fillStyle=mc;q.beginPath();q.arc(106,120,38,0,7);q.fill();q.fillStyle='#1e2230';q.beginPath();q.arc(96,116,5,0,7);q.arc(116,116,5,0,7);q.fill();
+  q.textAlign='left';q.fillStyle='#9ea4b8';q.font='700 18px Rubik,system-ui,sans-serif';q.fillText("DON'T LET GO",170,82);
+  q.fillStyle='#f4f1ea';q.font='700 28px Rubik,system-ui,sans-serif';q.fillText(nameOf(code),170,118);
+  q.fillStyle=mc;q.font='700 66px Rubik,system-ui,sans-serif';q.fillText(num(s),170,192);
+  q.fillStyle='#9ea4b8';q.font='500 18px Rubik,system-ui,sans-serif';q.fillText(rankLine,170,228);
+  q.fillStyle='#f4f1ea';q.font='500 16px Rubik,system-ui,sans-serif';q.fillText('dont-let-go-orcin.vercel.app',170,260);
+  return new Promise(res=>cv.toBlob(res,'image/png'));
+}
+$('copy').onclick=async()=>{const s=score(),link=`${onItch?HOME:location.origin}/?v=3`,rankLine=$('rank').textContent.includes('today')?$('rank').textContent.split('. ').slice(1).join('. '):`${stat.dots} gems · ${stat.close} close · ${stat.blast} blasts`,txt=`I'm ${nameOf(code)} and I scored ${s} on Don't let go. Beat me: ${link}`;
+  try{const blob=await makeShareCard(s,rankLine);if(blob&&navigator.canShare){const file=new File([blob],'dont-let-go.png',{type:'image/png'});if(navigator.canShare({files:[file]})){await navigator.share({files:[file],text:txt});$('copy').textContent='Shared!';return}}}catch{}
+  try{await navigator.clipboard.writeText(txt);$('copy').textContent='Copied link & score'}catch{$('copy').textContent='Copy blocked'}};
 size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);
 if(played)loadDaily().then(skinOk);
 {let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}
