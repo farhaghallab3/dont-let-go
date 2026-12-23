@@ -109,7 +109,7 @@ const ADJ='Silver,Golden,Velvet,Crystal,Midnight,Silent,Frozen,Glowing,Hidden,Lu
 const NOUN='Lantern,Compass,Mirror,Anchor,Clock,Bell,Key,Candle,Kite,Umbrella,Violin,Teacup,Feather,Crown,Bridge,Piano,Balloon,Lamp,Hourglass,Arrow,Shield,Ribbon,Pebble,Telescope,Sail,Notebook,Drum,Ladder,Locket,Envelope,Lighthouse,Domino,Button,Puzzle,Typewriter,Window,Spoon,Guitar,Coin,Train'.split(',');
 const COL=['#ff5c39','#00b388','#4d8dff','#ffc21a','#ff7ab8','#a06bff','#8fd12f','#19c3e6'];
 const nameOf=n=>ADJ[Math.floor(n/40)]+' '+NOUN[n%40],colOf=n=>COL[(n*7+Math.floor(n/40))%8];
-const FX=['Dark','Swarm','Rush'],INK='#e8e6e1',NEED=8,WAVE=11,ME=13;
+const FX=['Dark','Swarm','Rush'],INK='#e8e6e1',NEED=8,WAVE=11,ME=13,ARM_SECS=.55;
 const WAVES=['','Hunters!','Walls!','Bombs!'];
 const num=n=>n.toLocaleString('en'),rnd=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const ord=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
@@ -121,7 +121,7 @@ let mine=store.get('dlg-who'),level=Math.max(1,parseInt(store.get('dlg-level'))|
 let W,H,mode='idle',t=0,clock=0,last=0,msgUntil=0,shown='';
 let me={x:0,y:0},ptr=null,finger=null,keys=false,held={};
 let foes=[],gems=[],bits=[],texts=[],bombs=[],waves=[],flying=[],shake=0,freeze=0,safe=0,shield=true,charge=0,chain=0,chainAt=0,nextFoe=0,nextEvent=0,wave=0,dark=0,rush=0,extra=0,coach=0,powers=R.freshPowers(),orb=null,nextOrb=0,base=0,doubles=0,pickups=[],path=[],marks=[],mineToday=null,dailyShown='',skin=0,stat={},done=false;
-let rivals=new Map(),ghosts=[],runs=[],runsAt=-1e9,targets=[],passed=new Set(),lastHit=null,world=null,offline=false,skew=0,round=null,joined=null,sending=null,beatAt=0,busy=false,shot=null;
+let rivals=new Map(),ghosts=[],runs=[],runsAt=-1e9,targets=[],passed=new Set(),lastHit=null,world=null,offline=false,skew=0,round=null,joined=null,sending=null,beatAt=0,busy=false,shot=null,sentStart=false,tapWarn=0;
 // The server allows at most this much for the time played and the Double Scores it accepted.
 const score=()=>Math.min(Math.floor(base)+extra,R.scoreCap(t,doubles)-5);
 const earn=n=>{const v=R.points(n,powers);extra+=v;return v};
@@ -280,11 +280,18 @@ function start(k){
   for(const r of[...rivals.values()])if(!r.alive)rivals.delete(r.k);
   ghosts=rivals.size?[]:R.pickGhosts(runs,mine,parseInt(store.get('dlg-best2'))||0,Date.now()+skew).map(run=>({run,...R.runAt(run,0),tail:[]}));
   targets=ghosts.length?[]:(world?.top||[]).filter(q=>q.k!==mine&&q.c!==code).slice(0,2);
-  coach=played<3?1:0;say(coach?'Drag to collect the dots in your colour':goalText(),4);played++;store.set('dlg-played',played);tone(440,.12,660);
-  joined=api(packet('start')).then(r=>{if(r){mine=r.who;store.set('dlg-who',mine);if(mode==='play')sync(r.live)}return r});
+  coach=played<3?1:0;say(coach?'Drag to collect the dots in your colour':goalText(),4);tone(440,.12,660);
+  sentStart=false;joined=null;
+}
+function cancelTap(){
+  mode='idle';finger=null;keys=false;held={};ghosts=[];orb=null;powers=R.freshPowers();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];
+  me={x:W/2,y:H*.56};$('dailybtn').hidden=false;$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';shown='';
+  tapWarn=.55;say("Press and hold — don't just tap",2.6);tone(220,.09,170,'triangle',.06);idleText();
 }
 function finish(why){
-  if(mode!=='play')return;mode='over';finger=null;keys=false;held={};stat.score=score();
+  if(mode!=='play')return;
+  if(why==='let'&&!sentStart&&t<ARM_SECS)return cancelTap();
+  mode='over';finger=null;keys=false;held={};stat.score=score();
   const s=score(),all=[...rivals.values()].map(r=>({c:r.c,s:r.s})),beaten=all.filter(r=>r.s<s).sort((a,b)=>b.s-a.s),pos=all.length-beaten.length-all.filter(r=>r.s===s).length+1,by=lastHit&&t-lastHit.at<5?lastHit:null;
   const p=packet('stop');if(by)p.by=by.from;
   p.st={dots:stat.dots,close:stat.close,blast:stat.blast,clean:Math.floor(stat.clean),pure:Math.floor(stat.pure)};
@@ -303,10 +310,10 @@ function finish(why){
     if(w.mine){const n=w.mine.fresh.length;$('dailyline').textContent=(n?`+${n} star${n>1?'s':''}! `:'')+`Daily challenges ${w.mine.done.filter(Boolean).length} of 3`;$('dailyline').hidden=false}
   });
 }
-function reset(){mode='idle';ghosts=[];orb=null;powers=R.freshPowers();$('dailybtn').hidden=false;rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';shown='';idleText();poll();c.focus({preventScroll:true})}
+function reset(){mode='idle';ghosts=[];orb=null;powers=R.freshPowers();$('dailybtn').hidden=false;rivals.clear();foes=[];gems=[];bits=[];texts=[];bombs=[];waves=[];flying=[];me={x:W/2,y:H*.56};$('end').hidden=true;$('who').hidden=$('how').hidden=false;$('score').textContent='';$('msg').textContent='';$('foot').style.visibility='';shown='';idleText();poll();c.focus({preventScroll:true})}
 
 function step(dt){
-  clock+=dt;shake=Math.max(0,shake-dt);
+  clock+=dt;shake=Math.max(0,shake-dt);tapWarn=Math.max(0,tapWarn-dt);
   for(const b of bits){b.a+=dt/.6;b.x+=b.vx*dt;b.y+=b.vy*dt;b.vx*=.96;b.vy*=.96}bits=bits.filter(b=>b.a<1);
   for(const q of texts)q.a+=dt/.8;texts=texts.filter(q=>q.a<1);
   for(const r of rivals.values()){const k=Math.min(1,dt*2.2);r.x+=(r.tx-r.x)*k;r.y+=(r.ty-r.y)*k;if(r.hurt>0)r.hurt-=dt}
@@ -317,6 +324,7 @@ function step(dt){
   if(path.length<R.RUN_MAX&&t>=path.length*R.RUN_STEP)path.push([U(me.x),V(me.y)]);
   if(marks.length<R.RUN_MAX*R.RUN_STEP&&t>=marks.length)marks.push(score());
   for(const q of ghosts){const was=q.over;Object.assign(q,R.runAt(q.run,t));if(!q.over&&Math.floor(t*12)!==q.tick){q.tick=Math.floor(t*12);q.tail.push([q.x,q.y]);if(q.tail.length>7)q.tail.shift()}if(q.over&&!was){burst(X(q.x),Y(q.y),'#ffffff55',8,90);say(`${nameOf(q.run.c)}'s ghost ended at ${Math.round(q.run.d)}s`)}}dark=Math.max(0,dark-dt);rush=Math.max(0,rush-dt);
+  if(!sentStart&&t>=ARM_SECS){sentStart=true;played++;store.set('dlg-played',played);joined=api(packet('start')).then(r=>{if(r){mine=r.who;store.set('dlg-who',mine);if(mode==='play')sync(r.live)}return r})}
   if(t>=beatAt){beatAt=t+1.2;beat()}
   if(keys){const q=380*dt;me.x+=((held.ArrowRight||0)-(held.ArrowLeft||0))*q;me.y+=((held.ArrowDown||0)-(held.ArrowUp||0))*q}
   me.x=clamp(me.x,ME,W-ME);me.y=clamp(me.y,ME,H-ME);
@@ -411,7 +419,7 @@ function draw(){
     if(shield)arc(me.x,me.y,ME+5,2.5,INK);
     arc(me.x,me.y,ME+12,4,'#ffffff24');arc(me.x,me.y,ME+12,4,col,charge/NEED);
     if(powers.life)heart(me.x+Math.cos(clock*2.2)*31,me.y+Math.sin(clock*2.2)*31,6,PCOL.life);if(powers.double>0){g.fillStyle=PCOL.double;label(700,14);g.fillText('2×',me.x,me.y-ME-24)}g.globalAlpha=1;hud();
-  }else if(mode==='idle'){const side=skin&&skin!==3;ball(g,me.x,me.y-(side?6:0),(side?31:37)+Math.sin(clock*2.4)*2,col,skin,clock);if(side){g.fillStyle=INK;label(700,15);g.fillText('Hold',me.x,me.y+43)}else{g.fillStyle='#111';label(700,16);g.fillText('Hold',me.x,me.y)}}
+  }else if(mode==='idle'){const side=skin&&skin!==3,cy=me.y-(side?6:0),br=side?31:37;if(tapWarn>0){g.globalAlpha=tapWarn/.55;arc(me.x,cy,br+12+(1-tapWarn/.55)*26,3,col);g.globalAlpha=1}ball(g,me.x,cy,br+Math.sin(clock*2.4)*2,col,skin,clock);if(side){g.fillStyle=INK;label(700,15);g.fillText('Hold',me.x,me.y+43)}else{g.fillStyle='#111';label(700,16);g.fillText('Hold',me.x,me.y)}}
   for(const f of flying){
     const q=f.to(),at=a=>[f.x+(q.x-f.x)*a,f.y+(q.y-f.y)*a-Math.sin(a*Math.PI)*40],[ax,ay]=at(f.a),[bx,by]=at(Math.max(0,f.a-.05));
     g.save();g.translate(ax,ay);g.rotate(Math.atan2(ay-by,ax-bx));g.fillStyle='#ff5a4f';g.beginPath();g.moveTo(18,0);g.lineTo(-9,-11);g.lineTo(-3,0);g.lineTo(-9,11);g.fill();g.restore();
@@ -424,8 +432,9 @@ function draw(){
     const key=rows.map(q=>q.c+':'+q.s+(q.out?'x':'')).join();
     if(key!==shown){shown=key;$('score').textContent=num(s);$('boardhead').textContent=many?`${ord(pos)} of ${racing.length}`:ghosts.length?'Racing ghosts':rows.length>1?'To beat':'';
       const five=rows.slice(0,5);if(many&&pos>5)five[4]=rows[pos-1];fill($('board'),rows.length>1?five:[])}
-    if(clock>msgUntil)$('msg').textContent='';
   }
+  if(clock>msgUntil)$('msg').textContent='';
+  $('foot').style.visibility=mode==='idle'&&$('msg').textContent?'hidden':'';
 }
 function loop(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;step(dt);draw();requestAnimationFrame(loop)}
 
