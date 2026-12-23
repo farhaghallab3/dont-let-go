@@ -38,8 +38,10 @@ async function redis(commands) {
   });
 }
 
+// The itch.io copy of the game calls this from another address. There are no cookies or logins here to protect.
+const OPEN = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Date' };
 const json = (body, status = 200, cache = 'no-store') =>
-  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache } });
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': cache, ...OPEN } });
 const today = () => 'day:' + dayOf(Date.now());
 
 function arena(flat, skip) {

@@ -15,7 +15,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Three named circles competing on a dark grey background">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&display=swap">
 <style>
 :root{color-scheme:dark;--ink:#e8e6e1;--soft:#a3a29e;--bg:#26282c;--me:#ff5c39}
@@ -147,9 +147,11 @@ const pop=(x,y,s,col=INK)=>texts.push({x,y,s,col,a:0});
 function burst(x,y,col,n=8,v=160){for(let i=0;i<n;i++){const a=Math.random()*6.283,q=rnd(.3,1)*v;bits.push({x,y,vx:Math.cos(a)*q,vy:Math.sin(a)*q,col,a:0})}}
 
 /* network */
+// The same page also runs inside itch.io, which has no server of its own, so there it calls this site.
+const HOME='https://dont-let-go-orcin.vercel.app',onItch=/(^|\.)itch\.(zone|io)$/.test(location.hostname),API=(onItch?HOME:'')+'/api/hold';
 async function api(body){
   try{
-    const res=await fetch('/api/hold',body?{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+    const res=await fetch(API,body?{method:'POST',keepalive:true,headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)}:{});
     if(!res.ok)throw 0;offline=false;
     // Follow the server's clock when the device's is wrong, so the day changes for everyone together.
     const off=Date.parse(res.headers.get('date'))-Date.now();skew=Math.abs(off)>12e4?off:0;return await res.json();
@@ -167,7 +169,7 @@ function sync(live){
 }
 async function loadRuns(){
   if(performance.now()-runsAt<60000)return;runsAt=performance.now();
-  try{const res=await fetch('/api/hold?ghosts');if(res.ok)runs=(await res.json()).runs||[]}catch{}
+  try{const res=await fetch(API+'?ghosts');if(res.ok)runs=(await res.json()).runs||[]}catch{}
 }
 async function loadDaily(){const w=await api({act:'me',pid});if(w?.daily){mineToday=w.daily;dailyText()}}
 async function poll(){
@@ -445,7 +447,7 @@ addEventListener('blur',()=>finish('let'));
 document.addEventListener('visibilitychange',()=>{if(document.hidden)finish('let');else poll()});
 addEventListener('resize',size);
 $('dailybtn').onclick=$('dailyline').onclick=openDaily;$('close').onclick=closeDaily;
-$('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
+$('copy').onclick=async()=>{const s=`I'm ${$('rank').textContent.split(', score ').join(' and I scored ').split('. ')[0]} on Don't let go. Beat me: ${onItch?HOME:location.origin}/?v=3`;try{await navigator.clipboard.writeText(s);$('copy').textContent='Copied'}catch{$('copy').textContent='Copy blocked'}};
 size();$('name').textContent=nameOf(code);document.documentElement.style.setProperty('--me',colOf(code));idleText();poll();setInterval(poll,2500);
 if(played)loadDaily().then(skinOk);
 {let ref='';try{ref=document.referrer?new URL(document.referrer).hostname:''}catch{}

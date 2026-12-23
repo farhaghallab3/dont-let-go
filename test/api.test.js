@@ -192,3 +192,10 @@ test('rounds started before the update can still finish', async () => {
 test('visits and stats still work', async () => {
   fresh(); await send({ act: 'visit', pid: id(1), ref: 'www.reddit.com' }); const s = await read('?stats'); assert.equal(s.visitors, 1); assert.equal(s.sources.reddit, 1);
 });
+test('other sites, such as the itch.io copy, may read every answer, errors included', async () => {
+  fresh();
+  const ask = body => POST(new Request('http://x/api/hold', { method: 'POST', headers: { 'content-type': 'text/plain', 'x-forwarded-for': '1' }, body }));
+  const all = [await GET(new Request('http://x/api/hold')), await GET(new Request('http://x/api/hold?ghosts')), await ask(JSON.stringify(p(1, { act: 'start' }))), await ask('nonsense'), await ask(JSON.stringify(p(9, { act: 'beat' })))];
+  assert.deepEqual(all.map(r => r.status), [200, 200, 200, 400, 410]);
+  assert.ok(all.every(r => r.headers.get('access-control-allow-origin') === '*'));
+});

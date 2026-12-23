@@ -120,6 +120,10 @@ The tests use Node's own test runner and an in-memory stand-in for Redis. Nothin
 
 The link preview tags at the top of `index.html` contain the site address. Change them to yours.
 
+### Put it on itch.io
+
+Zip `index.html`, `rules.js` and `favicon.svg` with `index.html` at the top level, and upload it as an HTML project. On itch.io the page calls the live server at the address in `HOME` in `index.html`, so players there meet players on the site.
+
 ### Run it locally
 
 Create `.env.local` with your own database values, then start the dev server:
